@@ -1,0 +1,7 @@
+{
+  "channel": "stable",
+  "engine": "0.5.2-1.el9",
+  "versions": ["0.5.2-1.el9"],
+  "installer": "0.5.2",
+  "updated": "2026-12-07T22:54:00Z"
+}
