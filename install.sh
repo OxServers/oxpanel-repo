@@ -22,7 +22,7 @@
 # /var/lib/oxpanel-installer/status. Licence: Apache-2.0.
 set -euo pipefail
 
-INSTALLER_VERSION="0.5.3"
+INSTALLER_VERSION="0.5.4"
 
 # ---------------------------------------------------------------------------
 # The OxPanel repository (static files: docs/RELEASING.md). Packages come from
@@ -71,6 +71,7 @@ OPT_PUBLIC_IPV4="" OPT_PUBLIC_IPV6=""
 OPT_ALLOW_UNSIGNED=""
 OPT_UPDATE=0 OPT_TO="" OPT_CHANNEL="" OPT_FORCE_ROLLBACK=0
 OPT_MARIADB_CLI="" OPT_PHP_CLI="" OPT_NODEJS_CLI=""
+OPT_PHP_NETWORK=""
 ENGINE_FROM_REPO=0 ENGINE_REPO_CURRENT=0
 CHOICES_FILE=/var/lib/oxpanel-installer/choices
 PANEL_NAME_BEFORE=""
@@ -191,6 +192,11 @@ Updates (from the repository; what oxpanel-update runs)
   --no-php              skip PHP-FPM and php-cli (PHP sites and PHP scheduled tasks)
   --mask-php-fpm        mask the shared php-fpm.service even if it is in use
   --no-mariadb          skip MariaDB
+  --no-php-network      leave SELinux's httpd_can_network_connect as it is. By
+                        default it is switched on: customers' PHP (which runs in
+                        the web server's domain) may open connections out, as
+                        WordPress updates, payment and mail APIs need. Remembered:
+                        later runs keep it until --php-network is given
   --harden-existing-mariadb
                         also harden a MariaDB that was already installed
                         (removes anonymous accounts and the test database,
@@ -305,6 +311,8 @@ parse_args() {
       --mask-php-fpm) OPT_MASK_PHPFPM=yes;;
       --no-mariadb) OPT_MARIADB=no; OPT_MARIADB_CLI=1;;
       --harden-existing-mariadb) OPT_HARDEN_EXISTING=yes;;
+      --php-network) OPT_PHP_NETWORK=yes;;
+      --no-php-network) OPT_PHP_NETWORK=no;;
       --fail2ban) OPT_FAIL2BAN=yes;;
       --no-fail2ban) OPT_FAIL2BAN=no;;
       --enable-epel) OPT_EPEL=yes;;
@@ -406,6 +414,7 @@ load_answers() {
       mail_antivirus) [ -n "$OPT_MAIL_ANTIVIRUS" ] || OPT_MAIL_ANTIVIRUS="$(yesno_value "$key" "$val")";;
       webmail) [ -n "$OPT_MAIL_WEBMAIL" ] || OPT_MAIL_WEBMAIL="$(yesno_value "$key" "$val")";;
       mail_resolver) [ -n "$OPT_MAIL_RESOLVER" ] || OPT_MAIL_RESOLVER="$(yesno_value "$key" "$val")";;
+      php_network) [ -n "$OPT_PHP_NETWORK" ] || OPT_PHP_NETWORK="$(yesno_value "$key" "$val")";;
       db_browser) [ -n "$OPT_DB_BROWSER" ] || OPT_DB_BROWSER="$(yesno_value "$key" "$val")";;
       db_browser_hostname) [ -n "$OPT_DB_BROWSER_HOSTNAME" ] || OPT_DB_BROWSER_HOSTNAME="$val";;
       allow_unsigned) [ -n "$OPT_ALLOW_UNSIGNED" ] || OPT_ALLOW_UNSIGNED="$(yesno_value "$key" "$val")";;
@@ -503,6 +512,80 @@ stage() { # <name> <title> <function>
   if [ "$after" -eq "$before" ]; then say "      ok (nothing to change)"; else say "      ok ($((after - before)) change(s))"; fi
 }
 
+# ------------------------------------------------------------------ the server's resolvers
+# The nameserver lines of /etc/resolv.conf that the system uses (the C
+# library takes the first three), one address per line.
+resolv_nameservers() { awk '$1 == "nameserver" && $2 != "" {print $2}' /etc/resolv.conf 2>/dev/null | head -3; }
+resolv_nameservers_all() { awk '$1 == "nameserver" && $2 != "" {n++} END {print n + 0}' /etc/resolv.conf 2>/dev/null || echo 0; }
+# ns_answers <address>: one DNS question (the root's NS, recursion desired)
+# to that resolver alone, two tries of 2 s. Succeeds when it answers
+# (NOERROR or NXDOMAIN, as the engine counts an answer); otherwise prints
+# what happened. Python 3 is on every AlmaLinux 9 (dnf is written in it);
+# no dig or host needed. Sends one UDP datagram, changes nothing.
+ns_answers() {
+  command -v python3 >/dev/null 2>&1 || { echo "not checked: python3 is missing"; return 2; }
+  python3 -I -c '
+import os, socket, struct, sys
+a = sys.argv[1]
+qid = struct.unpack(">H", os.urandom(2))[0]
+q = struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0) + b"\x00" + struct.pack(">HH", 2, 1)
+why = "no answer"
+for _ in range(2):
+    try:
+        info = socket.getaddrinfo(a, 53, 0, socket.SOCK_DGRAM)[0]
+        s = socket.socket(info[0], socket.SOCK_DGRAM)
+        s.settimeout(2)
+        s.connect(info[4])
+        s.send(q)
+        r = s.recv(4096)
+    except socket.timeout:
+        why = "no answer within 2 s"
+        continue
+    except OSError as e:
+        print(e.strerror or str(e))
+        sys.exit(1)
+    if len(r) < 12 or struct.unpack(">H", r[:2])[0] != qid or not r[2] & 0x80:
+        print("an answer that does not match the question")
+        sys.exit(1)
+    rc = r[3] & 15
+    if rc in (0, 3):
+        sys.exit(0)
+    print("answers " + {1: "FORMERR", 2: "SERVFAIL", 4: "NOTIMP", 5: "REFUSED"}.get(rc, "code %d" % rc))
+    sys.exit(1)
+print(why)
+sys.exit(1)
+' "$1" 2>&1
+}
+# NetworkManager leaves /etc/resolv.conf alone (dns=none, or rc-manager=unmanaged).
+resolv_static() {
+  grep -rqsiE '^[[:space:]]*(dns[[:space:]]*=[[:space:]]*none|rc-manager[[:space:]]*=[[:space:]]*unmanaged)' /etc/NetworkManager/NetworkManager.conf /etc/NetworkManager/conf.d/ 2>/dev/null \
+    || ! grep -qs 'Generated by NetworkManager' /etc/resolv.conf
+}
+# resolver_report: sets RESOLV_OK, RESOLV_DEAD ("addr (what happened)" per
+# line) and RESOLV_N for the nameservers the system uses.
+RESOLV_OK="" RESOLV_DEAD="" RESOLV_N=0
+resolver_report() {
+  local a why
+  RESOLV_OK="" RESOLV_DEAD="" RESOLV_N=0
+  for a in $(resolv_nameservers); do
+    RESOLV_N=$((RESOLV_N + 1))
+    if why="$(ns_answers "$a")"; then RESOLV_OK="${RESOLV_OK:+$RESOLV_OK }$a"
+    else RESOLV_DEAD="${RESOLV_DEAD:+$RESOLV_DEAD$'\n'}$a ($why)"; fi
+  done
+}
+# How to remove dead resolvers, for the warning and the handbook's words.
+resolver_fix_lines() { # <dead addresses, space separated> <working ones>
+  local d
+  if resolv_static; then
+    printf '%s\n' "/etc/resolv.conf is a plain file here (NetworkManager does not write it, e.g. dns=none): remove the line(s):"
+    for d in $1; do printf '%s\n' "  sed -i '/^nameserver[[:space:]]\+${d//./\\.}[[:space:]]*\$/d' /etc/resolv.conf"; done
+  else
+    printf '%s\n' "NetworkManager writes /etc/resolv.conf: set the connection's resolvers instead of editing the file:" \
+      "  nmcli connection modify \"\$(nmcli -g NAME connection show --active | head -1)\" ipv4.ignore-auto-dns yes ipv4.dns \"${2:-<working resolver>}\"" \
+      "  nmcli connection up \"\$(nmcli -g NAME connection show --active | head -1)\""
+  fi
+}
+
 # ------------------------------------------------------------------ stage: preflight
 # Facts about the host that both the preflight and --check use, so the two
 # never disagree.
@@ -544,6 +627,18 @@ preflight() {
   if [ "${free_mb:-0}" -lt "$MIN_FREE_MB" ]; then die "only ${free_mb} MB free on /var; at least ${MIN_FREE_MB} MB needed"; fi
   say "      free space on /var: ${free_mb} MB"
   [ -d /run/systemd/system ] || die "systemd is not running as PID 1"
+  # The server's resolvers (a dead one makes every lookup wait; engines
+  # before 0.5.4 asked only the first). Reported, never a reason to stop.
+  resolver_report
+  if [ "$RESOLV_N" -eq 0 ]; then
+    warn "/etc/resolv.conf names no resolver: this server cannot look up names (packages, certificates, mail)"
+  elif [ -z "$RESOLV_OK" ]; then
+    warn "no resolver in /etc/resolv.conf answers ($(printf '%s' "$RESOLV_DEAD" | paste -sd';' - | sed 's/;/; /g')): this server cannot look up names; correct /etc/resolv.conf (handbook: \"The panel says a name does not resolve, but DNS is correct\")"
+  elif [ -n "$RESOLV_DEAD" ]; then
+    warn "a resolver in /etc/resolv.conf does not answer: $(printf '%s' "$RESOLV_DEAD" | paste -sd';' - | sed 's/;/; /g'); every lookup waits for it first. Remove its line (install.sh --check says how; handbook: \"The panel says a name does not resolve, but DNS is correct\")"
+  else
+    say "      resolvers: $RESOLV_OK answer"
+  fi
 
   # Conflicting web servers.
   if httpd_conflict; then
@@ -1173,6 +1268,21 @@ engine_env_block() {
 }
 
 # ------------------------------------------------------------------ stage: selinux
+# Customers' PHP connecting out (httpd_can_network_connect): yes unless
+# --no-php-network was given now or in an earlier run (php_network=no in the
+# choices file; the package's %post reads the same line).
+php_network_choice() {
+  if [ -n "$OPT_PHP_NETWORK" ]; then printf '%s' "$OPT_PHP_NETWORK"; return 0; fi
+  if grep -qsx 'php_network=no' "$CHOICES_FILE"; then echo no; else echo yes; fi
+}
+# Keep the choice before the engine package is installed (its %post reads it).
+remember_php_network() {
+  local c; c="$(php_network_choice)"
+  mkdir -p "$STATE_DIR"
+  if [ -r "$CHOICES_FILE" ]; then
+    { grep -v '^php_network=' "$CHOICES_FILE" || true; printf 'php_network=%s\n' "$c"; } >"$CHOICES_FILE.new" && mv -f "$CHOICES_FILE.new" "$CHOICES_FILE"
+  else printf 'php_network=%s\n' "$c" >"$CHOICES_FILE"; fi
+}
 stage_selinux() {
   local b cil=/usr/share/oxpanel/selinux/oxpanel.cil any=0
   if ! quiet selinuxenabled; then note "SELinux is not enabled; nothing to do"; return 0; fi
@@ -1183,6 +1293,14 @@ stage_selinux() {
     run setsebool -P httpd_enable_homedirs=on httpd_read_user_content=on httpd_unified=on || return 1
     changed "SELinux booleans httpd_enable_homedirs, httpd_read_user_content, httpd_unified set on"
   else note "SELinux booleans already on"; fi
+  if [ "$(php_network_choice)" = yes ]; then
+    if [ "$(getsebool httpd_can_network_connect 2>/dev/null | awk '{print $3}')" != on ]; then
+      run setsebool -P httpd_can_network_connect=on || return 1
+      changed "SELinux boolean httpd_can_network_connect set on: customers' PHP may connect out"
+    else note "customers' PHP may connect out (httpd_can_network_connect on)"; fi
+  else
+    note "httpd_can_network_connect left as it is ($(getsebool httpd_can_network_connect 2>/dev/null | awk '{print $3}'); --no-php-network, remembered; --php-network switches it on)"
+  fi
   [ -r "$cil" ] || die "$cil is missing (engine package not installed?)"
   if semodule -l 2>/dev/null | grep -Eq '^oxpanel([[:space:]]|$)'; then
     note "policy module oxpanel is loaded"
@@ -2320,6 +2438,7 @@ OTHER_PANEL_DIRS="/usr/local/cpanel /var/cpanel /usr/local/directadmin /usr/loca
 
 doctor() {
   local mode mem need_mem free_mb v id ver arch base target fstype opts f u owners p rc out line n epel_for="" mail_on=0 dbb_on=0 dns_on=0 ours=0
+  local -a fix=()
   ck_marks
   installed oxpanel-daemon && ours=1
   mail_wanted && mail_on=1
@@ -2356,6 +2475,13 @@ doctor() {
          "Best: reinstall the server with the plain AlmaLinux 9 image. Or switch it on and relabel every file (one long reboot):" \
          "grubby --update-kernel ALL --remove-args selinux; sed -i 's/^SELINUX=.*/SELINUX=enforcing/' /etc/selinux/config; touch /.autorelabel; reboot";;
   esac
+  if [ "$mode" != Disabled ] && command -v getsebool >/dev/null; then
+    v="$(getsebool httpd_can_network_connect 2>/dev/null | awk '{print $3}')"
+    if [ "$v" = on ]; then ck_ok "customers' PHP may connect out (SELinux boolean httpd_can_network_connect on)"
+    elif [ "$(php_network_choice)" = no ]; then ck_ok "customers' PHP may not connect out (httpd_can_network_connect ${v:-off}; --no-php-network, left as it is)"
+    elif [ "$ours" -eq 1 ]; then ck_warn "customers' PHP cannot connect out (SELinux boolean httpd_can_network_connect ${v:-off})" "WordPress updates, plugins, payment and mail APIs fail. The installer of 0.5.4 and later switches it on: sudo oxpanel-update," "or now: setsebool -P httpd_can_network_connect on (keep it off: install.sh --no-php-network)."
+    else ck_ok "customers' PHP: the install lets it connect out (httpd_can_network_connect, now ${v:-off}; --no-php-network leaves it)"; fi
+  fi
   mem="$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)"
   need_mem=1024; v="the engine, Nginx, PHP and MariaDB"
   if [ "$mail_on" -eq 1 ]; then need_mem=2048; v="$v with email"; fi
@@ -2397,8 +2523,8 @@ doctor() {
   else ck_ok "no Apache httpd"; fi
   out="$(port80_foreign)"
   if [ -n "$out" ]; then
-    if [ "$OPT_FORCE" -eq 1 ]; then ck_warn "port 80 is held by $(port_foreign 80 '^nginx\.service$') (--force: the installer goes on)" "Nginx could not start while it does."
-    else ck_bad "port 80 is held by $(port_foreign 80 '^nginx\.service$') (the installer stops)" "Stop and disable that service (systemctl disable --now UNIT)."; fi
+    if [ "$OPT_FORCE" -eq 1 ]; then ck_warn "port 80 is held by $(port_foreign 80 '^nginx\.service$'); --force: the installer goes on" "Nginx could not start while it does."
+    else ck_bad "port 80 is held by $(port_foreign 80 '^nginx\.service$'): the installer stops" "Stop and disable that service (systemctl disable --now UNIT)."; fi
   fi
   owners="$(port_foreign 443 '^nginx\.service$')"
   if [ -n "$owners" ]; then ck_bad "port 443 is held by $owners" "Nginx could not start (HTTPS for every site): stop and disable that service (systemctl disable --now UNIT)."; fi
@@ -2470,6 +2596,24 @@ doctor() {
   if [ -n "$out" ]; then ck_warn "another firewall is active: $out" "The installer changes only firewalld: open the ports listed above in it yourself, or use firewalld alone."; fi
 
   ck_head "Network"
+  resolver_report
+  v=""; [ "$(resolv_nameservers_all)" -le 3 ] || v=" (the first three: the system ignores the others)"
+  if [ "$RESOLV_N" -eq 0 ]; then
+    ck_bad "/etc/resolv.conf names no resolver" "This server cannot look up any name: packages, certificates and mail need it." "Add the provider's resolvers (nameserver lines), or set them with nmcli (handbook section 10, \"The panel says a name does not resolve, but DNS is correct\")."
+  elif [ -z "$RESOLV_OK" ]; then
+    ck_bad "no resolver in /etc/resolv.conf answers$v" \
+      "$(printf '%s' "$RESOLV_DEAD" | sed 's/^/not answering: /' | paste -sd';' - | sed 's/;/; /g')" \
+      "This server cannot look up any name: packages, certificates and mail need it. Put working resolvers in /etc/resolv.conf (the provider's, or e.g. 9.9.9.9)."
+  elif [ -n "$RESOLV_DEAD" ]; then
+    u="$(printf '%s\n' "$RESOLV_DEAD" | awk '{print $1}' | paste -sd' ' -)"
+    mapfile -t fix < <(resolver_fix_lines "$u" "$RESOLV_OK")
+    ck_warn "a resolver in /etc/resolv.conf does not answer: $u (answering: $RESOLV_OK)$v" \
+      "$(printf '%s' "$RESOLV_DEAD" | sed 's/^/not answering: /' | paste -sd';' - | sed 's/;/; /g')" \
+      "Every name lookup waits for it first, so lookups are slow. OxPanel engines before 0.5.4 asked only the first resolver, so their mail, DNS and certificate checks failed (\"does not resolve\")." \
+      "${fix[@]}"
+  else
+    ck_ok "resolvers in /etc/resolv.conf: $RESOLV_OK answer$v"
+  fi
   ck_url warn "outbound HTTPS (certificates)" "${OXPANEL_CHECK_HTTPS_URL:-https://acme-v02.api.letsencrypt.org/directory}" "Without it no site, mail or panel name gets its certificate (they stay on a self-signed one)."
   if [ "$mail_on" -eq 1 ]; then
     u="${OXPANEL_MAIL_PORT25_CHECK:-gmail-smtp-in.l.google.com}"
@@ -2686,7 +2830,8 @@ enabled afterwards (fail2ban needs its updates). Disable it later with: dnf conf
   decide_mail
   decide_db_browser
   decide_public
-  say "decisions: fail2ban=${OPT_FAIL2BAN:-no} epel=${OPT_EPEL:-no} quota=${OPT_QUOTA:-no} reboot=${OPT_REBOOT:-no} mariadb=$OPT_MARIADB php=$OPT_PHP nodejs=$OPT_NODEJS dns=$(dns_wanted && echo yes || echo no) mail=$(mail_wanted && echo yes || echo no) db_browser=$(dbb_wanted && echo yes || echo no)$([ "$INTERACTIVE" -eq 1 ] && echo ' (interactive)' || echo ' (unattended)')"
+  remember_php_network
+  say "decisions: fail2ban=${OPT_FAIL2BAN:-no} epel=${OPT_EPEL:-no} quota=${OPT_QUOTA:-no} reboot=${OPT_REBOOT:-no} mariadb=$OPT_MARIADB php=$OPT_PHP php_network=$(php_network_choice) nodejs=$OPT_NODEJS dns=$(dns_wanted && echo yes || echo no) mail=$(mail_wanted && echo yes || echo no) db_browser=$(dbb_wanted && echo yes || echo no)$([ "$INTERACTIVE" -eq 1 ] && echo ' (interactive)' || echo ' (unattended)')"
 
   if ! installed php-fpm && [ ! -e "$STATE_DIR/php-fpm-installed-by-installer" ]; then : >"$STATE_DIR/php-fpm-installed-by-installer"; fi
   # The panel's name as the setup tool kept it before anything here changed
@@ -2897,7 +3042,7 @@ finish() {
   fi
   printf 'result=ok\nversion=%s\nchanges=%s\nwarnings=%s\nreboot_required=%s\nfinished=%s\n' "$(cur_version)" "$n" "$w" "$reboot" "$(date -u +%FT%TZ)" >"$STATE_DIR/status"
   # What a full run decided about the optional base components, for --update.
-  if [ -z "$OPT_ONLY" ]; then printf 'mariadb=%s\nphp=%s\nnodejs=%s\n' "$OPT_MARIADB" "$OPT_PHP" "$OPT_NODEJS" >"$CHOICES_FILE"; fi
+  if [ -z "$OPT_ONLY" ]; then printf 'mariadb=%s\nphp=%s\nnodejs=%s\nphp_network=%s\n' "$OPT_MARIADB" "$OPT_PHP" "$OPT_NODEJS" "$(php_network_choice)" >"$CHOICES_FILE"; fi
   if [ -n "$(repo_marker root)" ]; then
     say "Updates come from $(repo_marker root) (channel $(repo_marker channel)): sudo oxpanel-update   (oxpanel-update --check: only look)"
   fi
