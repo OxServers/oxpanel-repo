@@ -22,7 +22,7 @@
 # /var/lib/oxpanel-installer/status. Licence: Apache-2.0.
 set -euo pipefail
 
-INSTALLER_VERSION="0.5.5"
+INSTALLER_VERSION="0.5.6"
 
 # ---------------------------------------------------------------------------
 # The OxPanel repository (static files: docs/RELEASING.md). Packages come from
@@ -73,6 +73,7 @@ OPT_UPDATE=0 OPT_TO="" OPT_CHANNEL="" OPT_FORCE_ROLLBACK=0
 OPT_MARIADB_CLI="" OPT_PHP_CLI="" OPT_NODEJS_CLI=""
 OPT_PHP_NETWORK=""
 OPT_SWAP="" OPT_SWAP_SIZE="" OPT_KEEP_RPCBIND=""
+OPT_PHP_VERSION="" OPT_UPDATE_CHECK="" OPT_WRITE_UPDATE_STATUS=0 OPT_SFTP_ADDRESS_RULE=""
 ENGINE_FROM_REPO=0 ENGINE_REPO_CURRENT=0
 CHOICES_FILE=/var/lib/oxpanel-installer/choices
 PANEL_NAME_BEFORE=""
@@ -88,6 +89,7 @@ OPT_DB_BROWSER="" OPT_DB_BROWSER_HOSTNAME=""
 DBB_KEYS='^OXPANEL_DB_BROWSER(_NAME)?='
 PMA_NGINX_FILE=/etc/nginx/default.d/phpMyAdmin.conf
 ENGINE_RPM=""
+LAST_RUN_VERSION=""
 INTERACTIVE=0
 CHANGE_FILE="" WARN_FILE="" FLAG_DIR=""
 
@@ -152,7 +154,7 @@ General
                         (exit 1 when there is a problem). With --update: only say
                         what the update would change
   --only STAGE[,STAGE]  run only these stages (after preflight), in the usual order; stages:
-                        swap nodejs engine selinux nginx mariadb php panel daemon
+                        swap nodejs php-stream engine selinux nginx mariadb php panel daemon
                         dns mail db-browser
                         panelweb firewall rpcbind fail2ban quota verify
   --force               continue past a conflicting web server or port 80 owner
@@ -191,6 +193,11 @@ Updates (from the repository; what oxpanel-update runs)
   --no-nodejs           skip the Node.js 22 stream (Node.js apps then unavailable)
   --switch-nodejs       replace an older installed Node.js by stream 22
   --no-php              skip PHP-FPM and php-cli (PHP sites and PHP scheduled tasks)
+  --php-version 8.3     switch the server's PHP to 8.3 (AlmaLinux's own AppStream
+                        stream php:8.3): the installed PHP packages and extensions
+                        are replaced by their 8.3 versions and every hosting
+                        account's PHP is restarted. A new install gets 8.3 by
+                        itself; an existing server is never switched without it
   --mask-php-fpm        mask the shared php-fpm.service even if it is in use
   --no-mariadb          skip MariaDB
   --no-php-network      leave SELinux's httpd_can_network_connect as it is. By
@@ -206,6 +213,15 @@ Updates (from the repository; what oxpanel-update runs)
                         until --swap is given
   --swap-size SIZE      the size of the swap file to create, e.g. 2G or 1536M
                         (instead of the size from the memory)
+  --no-update-check     switch off the daily update check (oxpanel-update-check.timer;
+                        it only asks the repository and tells the panel; it never
+                        installs anything). Remembered: later runs keep to it
+                        until --update-check
+  --sftp-address-rule R required, optional or off: which hosting accounts must have a
+                        list of addresses SFTP sign-in is allowed from. required (the
+                        default): an account without a list cannot use SFTP at all;
+                        optional: only accounts with a list are limited to it; off:
+                        no address checks. Kept for later runs
   --keep-rpcbind        leave rpcbind (the RPC port mapper, port 111) as it is. By
                         default it is stopped, disabled and masked, because only NFS
                         needs it; a server that uses NFS (mounted, in /etc/fstab, or
@@ -322,6 +338,13 @@ parse_args() {
       --no-nodejs) OPT_NODEJS=no; OPT_NODEJS_CLI=1;;
       --switch-nodejs) OPT_SWITCH_NODEJS=yes;;
       --no-php) OPT_PHP=no; OPT_PHP_CLI=1;;
+      --php-version) [ $# -ge 2 ] || die "--php-version needs a version (8.3)"; OPT_PHP_VERSION="$2"; shift
+                     [ "$OPT_PHP_VERSION" = 8.3 ] || die "--php-version: '$OPT_PHP_VERSION' is not offered; the one choice is 8.3";;
+      --update-check) OPT_UPDATE_CHECK=yes;;
+      --no-update-check) OPT_UPDATE_CHECK=no;;
+      --write-update-status) OPT_WRITE_UPDATE_STATUS=1;;
+      --sftp-address-rule) [ $# -ge 2 ] || die "--sftp-address-rule needs required, optional or off"; OPT_SFTP_ADDRESS_RULE="$2"; shift
+                           case "$OPT_SFTP_ADDRESS_RULE" in required|optional|off) ;; *) die "--sftp-address-rule: '$OPT_SFTP_ADDRESS_RULE' is not required, optional or off";; esac;;
       --mask-php-fpm) OPT_MASK_PHPFPM=yes;;
       --no-mariadb) OPT_MARIADB=no; OPT_MARIADB_CLI=1;;
       --harden-existing-mariadb) OPT_HARDEN_EXISTING=yes;;
@@ -436,6 +459,9 @@ load_answers() {
       mail_resolver) [ -n "$OPT_MAIL_RESOLVER" ] || OPT_MAIL_RESOLVER="$(yesno_value "$key" "$val")";;
       php_network) [ -n "$OPT_PHP_NETWORK" ] || OPT_PHP_NETWORK="$(yesno_value "$key" "$val")";;
       keep_rpcbind) [ -n "$OPT_KEEP_RPCBIND" ] || OPT_KEEP_RPCBIND="$(yesno_value "$key" "$val")";;
+      update_check) [ -n "$OPT_UPDATE_CHECK" ] || OPT_UPDATE_CHECK="$(yesno_value "$key" "$val")";;
+      php_version) [ -n "$OPT_PHP_VERSION" ] || { [ "$val" = 8.3 ] || die "$OPT_ANSWERS:$n: php_version: '$val' is not offered (8.3)"; OPT_PHP_VERSION="$val"; };;
+      sftp_address_rule) [ -n "$OPT_SFTP_ADDRESS_RULE" ] || { case "$val" in required|optional|off) OPT_SFTP_ADDRESS_RULE="$val";; *) die "$OPT_ANSWERS:$n: sftp_address_rule: '$val' is not required, optional or off";; esac; };;
       swap) [ -n "$OPT_SWAP" ] || OPT_SWAP="$(yesno_value "$key" "$val")";;
       swap_size) [ -n "$OPT_SWAP_SIZE" ] || { swap_size_mb "$val" >/dev/null || die "$OPT_ANSWERS:$n: swap_size: '$val' is not a size from 256M to 64G (e.g. 2G or 1536M)"; OPT_SWAP_SIZE="$val"; };;
       db_browser) [ -n "$OPT_DB_BROWSER" ] || OPT_DB_BROWSER="$(yesno_value "$key" "$val")";;
@@ -507,7 +533,7 @@ session_addr() {
 
 # ------------------------------------------------------------------ stage runner
 STAGES_RUN=0
-ALL_STAGES="swap nodejs engine selinux nginx mariadb php panel daemon dns mail db-browser panelweb firewall rpcbind fail2ban quota verify"
+ALL_STAGES="swap nodejs php-stream engine selinux nginx mariadb php panel daemon dns mail db-browser panelweb firewall rpcbind fail2ban quota verify"
 valid_only() { # every name in the comma-separated list is a stage
   local s
   [ -n "$1" ] || return 1
@@ -1273,6 +1299,20 @@ env_block_content() {
   mail_env_lines
   dbb_env_lines
   public_env_lines
+  sftp_rule_lines
+}
+
+# The SFTP address rule (OXPANEL_SFTP_ADDRESS_RULE): the one given
+# (--sftp-address-rule), else what the block says; absent = required.
+sftp_rule_lines() {
+  if [ -n "$OPT_SFTP_ADDRESS_RULE" ]; then echo "OXPANEL_SFTP_ADDRESS_RULE=$OPT_SFTP_ADDRESS_RULE"
+  else env_block_current | grep -E '^OXPANEL_SFTP_ADDRESS_RULE=' || true; fi
+}
+sftp_rule() {
+  local r
+  r="$(sed -n 's/^OXPANEL_SFTP_ADDRESS_RULE=//p' "$ENV_FILE" 2>/dev/null | tail -1 | tr -d '"'"'"' ')"
+  [ -n "$OPT_SFTP_ADDRESS_RULE" ] && r="$OPT_SFTP_ADDRESS_RULE"
+  printf '%s' "${r:-required}"
 }
 
 # This host's public addresses (OXPANEL_PUBLIC_IPV4/_IPV6), per family: the
@@ -1512,6 +1552,17 @@ stage_php() {
   # PHP's command-line interpreter runs the tenants' scheduled PHP tasks.
   if ! installed php-cli; then run dnf -y install php-cli || return 1; changed "php-cli installed"; fi
   if [ "$OPT_MARIADB" = yes ] && ! installed php-mysqlnd; then run dnf -y install php-mysqlnd || return 1; changed "php-mysqlnd installed"; fi
+  # The extensions WordPress (Site Health) asks for that AlmaLinux's own
+  # AppStream has; with the core above: curl, dom, exif, fileinfo, iconv,
+  # openssl, mysqli. (imagick and sodium are not in AppStream; gd stands in
+  # for imagick.)
+  local ext missing=""
+  for ext in $PHP_EXTENSIONS; do installed "$ext" || missing="$missing $ext"; done
+  if [ -n "$missing" ]; then
+    # shellcheck disable=SC2086  # a list of package names
+    run dnf -y install $missing || return 1
+    changed "PHP extensions installed:$missing"
+  fi
   state="$(systemctl is-enabled php-fpm.service 2>/dev/null || true)"
   if [ "$state" = masked ]; then note "the shared php-fpm.service is masked (every tenant has its own PHP-FPM)"; return 0; fi
   # A php-fpm that this installer brought in (marker, written before the first
@@ -1523,6 +1574,116 @@ stage_php() {
   fi
   run systemctl mask --now php-fpm.service || return 1
   changed "masked the shared php-fpm.service"
+}
+
+# ------------------------------------------------------------------ stage: php-stream
+# PHP comes from AlmaLinux's own AppStream: without a module stream that is
+# PHP 8.0 (which WordPress calls outdated); OxPanel installs from the stream
+# php:8.3. Before the engine package (which recommends php-fpm), so that a new
+# server never gets 8.0 first. An existing server is switched only when asked
+# (--php-version 8.3): the packages it has are replaced by their 8.3 versions
+# (dnf module switch-to keeps the set of extensions) and every PHP-FPM that
+# OxPanel runs is restarted.
+PHP_BRANCH=8.3
+PHP_EXTENSIONS="php-gd php-xml php-mbstring php-intl php-pecl-zip php-opcache php-bcmath"
+PHP_SWITCH_CMD="sudo /usr/share/oxpanel/install.sh --yes --php-version 8.3 --only php-stream,php"
+# (cached: dnf's metadata as it is, nothing downloaded; for --check)
+php_stream_enabled() { dnf -q ${1:+-C} module list --enabled php 2>/dev/null | awk '$1=="php"{print $2; exit}' || true; }
+php_installed_version() {
+  local p
+  for p in php-fpm php-common; do
+    if installed "$p"; then rpm -q --qf '%{VERSION}' "$p" 2>/dev/null || true; return 0; fi
+  done
+}
+php_branch_of() { printf '%s' "$1" | cut -d. -f1-2; }
+php_any_installed() { installed php-fpm || installed php-cli || installed php-common; }
+# A server this installer has not finished on before, with no site PHP of
+# OxPanel and no PHP-FPM of its own running: PHP there is part of this
+# install (e.g. pulled in with the engine package), not something in use.
+php_is_new_here() {
+  [ ! -s "$STATE_DIR/status" ] && ! ls /etc/oxpanel-php/*.conf >/dev/null 2>&1 && ! unit_active php-fpm.service
+}
+# The systemd service each running PHP-FPM master belongs to (from its cgroup).
+php_fpm_master_units() {
+  local p
+  for p in $(pgrep -f '^php-fpm: master process' 2>/dev/null || true); do
+    sed -n 's#^0::.*/\([^/]*\.service\)$#\1#p' "/proc/$p/cgroup" 2>/dev/null || true
+  done | sort -u
+}
+restart_php_pools() {
+  local u units left
+  # Every PHP-FPM that runs: the accounts' pools, webmail's, the database
+  # browser's, and the system's own php-fpm.service (not OxPanel's: left
+  # running because something may use it) — found by name and by the cgroup
+  # of each running master, so none keeps the replaced program.
+  units="$( { systemctl list-units --type=service --state=active --no-legend --plain 'oxpanel-php-*.service' 'oxpanel-webmail.service' 'oxpanel-db-browser.service' 'php-fpm.service' 2>/dev/null | awk '{print $1}'; php_fpm_master_units; } | grep -E '\.service$' | sort -u || true)"
+  for u in $units; do run systemctl restart "$u" || return 1; done
+  if [ -n "$units" ]; then changed "restarted the PHP of $(printf '%s\n' "$units" | grep -c . ) service(s) on PHP $(php_installed_version)"; fi
+  left="$(for p in $(pgrep -f '^php-fpm: master process' 2>/dev/null || true); do case "$(readlink "/proc/$p/exe" 2>/dev/null)" in *' (deleted)') echo "$p";; esac; done)"
+  if [ -n "$left" ]; then warn "PHP-FPM process(es) $(printf '%s' "$left" | tr '\n' ' ')still run the replaced PHP program and are not in a service the installer knows; restart them yourself"; fi
+}
+stage_php_stream() {
+  if [ "$OPT_PHP" != yes ]; then note "skipped (--no-php)"; return 0; fi
+  local enabled have
+  enabled="$(php_stream_enabled)"; have="$(php_installed_version)"
+  if [ "$OPT_PHP_VERSION" = "$PHP_BRANCH" ]; then
+    if [ "$enabled" = "$PHP_BRANCH" ] && { [ -z "$have" ] || [ "$(php_branch_of "$have")" = "$PHP_BRANCH" ]; }; then
+      note "PHP stream $PHP_BRANCH is enabled${have:+ (PHP $have installed)}"; return 0
+    fi
+    if php_any_installed; then
+      note "switching PHP ${have:-?} to the AppStream stream php:$PHP_BRANCH (the installed extensions are kept)"
+      run dnf -y module switch-to "php:$PHP_BRANCH" || return 1
+      [ "$(php_branch_of "$(php_installed_version)")" = "$PHP_BRANCH" ] || die "PHP is still $(php_installed_version) after dnf module switch-to php:$PHP_BRANCH; see $LOG"
+      changed "PHP switched from ${have:-?} to $(php_installed_version) (stream php:$PHP_BRANCH)"
+      restart_php_pools || return 1
+    else
+      run dnf -y module reset php || return 1
+      run dnf -y module enable "php:$PHP_BRANCH" || return 1
+      changed "PHP stream php:$PHP_BRANCH enabled"
+    fi
+    return 0
+  fi
+  if [ -n "$enabled" ]; then note "PHP stream $enabled is enabled${have:+ (PHP $have installed)}; left as it is"; return 0; fi
+  if ! php_any_installed; then
+    run dnf -y module enable "php:$PHP_BRANCH" || return 1
+    changed "PHP stream php:$PHP_BRANCH enabled (AlmaLinux AppStream): sites get PHP $PHP_BRANCH"
+    return 0
+  fi
+  if php_is_new_here && [ "$(php_branch_of "$have")" = 8.0 ]; then
+    note "PHP $have came with this install and nothing uses it yet: moving it to $PHP_BRANCH"
+    run dnf -y module switch-to "php:$PHP_BRANCH" || return 1
+    changed "PHP switched from $have to $(php_installed_version) (stream php:$PHP_BRANCH)"
+    return 0
+  fi
+  note "PHP $have is installed (AlmaLinux's default, not switched by itself). To move every site to PHP $PHP_BRANCH: $PHP_SWITCH_CMD"
+  flag_set php-old
+}
+
+# ------------------------------------------------------------------ daily update check
+# oxpanel-update-check.timer (from the package) asks the repository once a day
+# and leaves the answer for the engine and the panel; it never installs.
+# On unless --no-update-check (remembered).
+update_check_choice() {
+  if [ -n "$OPT_UPDATE_CHECK" ]; then printf '%s' "$OPT_UPDATE_CHECK"; return 0; fi
+  if [ "$(choice_of update_check)" = no ]; then echo no; else echo yes; fi
+}
+setup_update_check() {
+  [ -e /usr/lib/systemd/system/oxpanel-update-check.timer ] || { note "this engine has no update check (before 0.5.6)"; return 0; }
+  if [ "$(update_check_choice)" = no ]; then
+    if unit_enabled oxpanel-update-check.timer || unit_active oxpanel-update-check.timer; then
+      run systemctl disable --now oxpanel-update-check.timer || return 1
+      changed "the daily update check is off (--no-update-check)"
+    else note "the daily update check is off (--no-update-check; --update-check switches it on)"; fi
+    return 0
+  fi
+  if ! unit_enabled oxpanel-update-check.timer || ! unit_active oxpanel-update-check.timer; then
+    run systemctl enable --now oxpanel-update-check.timer || return 1
+    changed "the daily update check is on (oxpanel-update-check.timer; --no-update-check switches it off)"
+  else note "the daily update check is on (oxpanel-update-check.timer)"; fi
+  # A server on a repository gets its first answer now, not tomorrow.
+  if [ -n "$(repo_marker root)" ] && [ ! -s /var/lib/oxpanel/update/check ]; then
+    run systemctl start --no-block oxpanel-update-check.service || true
+  fi
 }
 
 # ------------------------------------------------------------------ stage: daemon
@@ -1540,6 +1701,7 @@ stage_daemon() {
   else note "oxpanel-daemon enabled and running"; fi
   for _ in $(seq 1 30); do [ -S /run/oxpanel/oxpanel.sock ] && break; sleep 1; done
   [ -S /run/oxpanel/oxpanel.sock ] || die "the engine socket did not appear; see: journalctl -u oxpanel-daemon"
+  setup_update_check
 }
 
 # ------------------------------------------------------------------ stage: dns
@@ -2503,6 +2665,96 @@ apply_update_choices() {
   say "      update: keeping what this server has (mariadb=$OPT_MARIADB php=$OPT_PHP nodejs=$OPT_NODEJS)"
 }
 
+# ------------------------------------------------------------------ --check: PHP, SSH and SFTP, updates
+# sshd settings (the administrator's own, never changed) that shut hosting
+# accounts out: AllowUsers naming only others, AllowGroups without the
+# hosting accounts' group, DenyUsers/DenyGroups that match them. Prints one
+# "directive<TAB>value<TAB>what" line per finding. (The engine reports the
+# same, per account, in host status.)
+TENANT_GROUP=oxpanel-tenants
+glob_match() { # <pattern> <text>: sshd's * and ?
+  # shellcheck disable=SC2254  # the pattern is meant to glob
+  case "$2" in $1) return 0;; *) return 1;; esac
+}
+sshd_exclusions() {
+  local t v p any
+  t="$(sshd -T 2>/dev/null || true)"
+  v="$(printf '%s\n' "$t" | awk '$1=="allowusers"{$1=""; print}' | xargs)"
+  if [ -n "$v" ]; then
+    any=0; for p in $v; do glob_match "${p%%@*}" hosting-account-0 && any=1; done
+    [ "$any" -eq 1 ] || printf 'AllowUsers\t%s\tsshd lets only the users named there sign in, and hosting accounts are not among them\n' "$v"
+  fi
+  v="$(printf '%s\n' "$t" | awk '$1=="allowgroups"{$1=""; print}' | xargs)"
+  if [ -n "$v" ]; then
+    any=0; for p in $v; do glob_match "$p" "$TENANT_GROUP" && any=1; done
+    [ "$any" -eq 1 ] || printf 'AllowGroups\t%s\tsshd lets only members of those groups sign in, and %s (every hosting account) is not among them\n' "$v" "$TENANT_GROUP"
+  fi
+  v="$(printf '%s\n' "$t" | awk '$1=="denyusers"{$1=""; print}' | xargs)"
+  if [ -n "$v" ]; then
+    any=0; for p in $v; do glob_match "${p%%@*}" hosting-account-0 && any=1; done
+    [ "$any" -eq 0 ] || printf 'DenyUsers\t%s\tsshd refuses every user it matches, hosting accounts too\n' "$v"
+  fi
+  v="$(printf '%s\n' "$t" | awk '$1=="denygroups"{$1=""; print}' | xargs)"
+  if [ -n "$v" ]; then
+    any=0; for p in $v; do glob_match "$p" "$TENANT_GROUP" && any=1; done
+    [ "$any" -eq 0 ] || printf 'DenyGroups\t%s\tsshd refuses members of %s, which every hosting account is\n' "$v" "$TENANT_GROUP"
+  fi
+}
+ck_php_ssh_updates() {
+  local ours="$1" have enabled ports d v w rule
+  ck_head "PHP, SSH and updates"
+  if [ "$OPT_PHP" != yes ] && ! php_any_installed; then ck_ok "PHP: not installed (--no-php)"
+  else
+    have="$(php_installed_version)"; enabled="$(php_stream_enabled cached)"
+    if [ -z "$have" ]; then
+      if [ -z "$enabled" ] || [ "$enabled" = "$PHP_BRANCH" ]; then ck_ok "PHP: the install gets PHP $PHP_BRANCH (AlmaLinux AppStream, stream php:$PHP_BRANCH)"
+      else ck_ok "PHP: the install gets PHP $enabled (the stream php:$enabled is already enabled here and is kept)"; fi
+    elif [ "$(php_branch_of "$have")" = 8.0 ]; then
+      if [ "$ours" -eq 0 ] && php_is_new_here; then ck_ok "PHP $have is installed but unused: the install moves it to $PHP_BRANCH"
+      else ck_warn "PHP $have: AlmaLinux's old default (WordPress calls it outdated)" "Move every site to PHP $PHP_BRANCH (the extensions are kept, each account's PHP is restarted):" "$PHP_SWITCH_CMD"; fi
+    elif version_lt "$(php_branch_of "$have")" "$PHP_BRANCH"; then
+      ck_ok "PHP $have (stream ${enabled:-none}); PHP $PHP_BRANCH: $PHP_SWITCH_CMD"
+    else ck_ok "PHP $have${enabled:+ (stream php:$enabled)}"; fi
+  fi
+  if ! command -v sshd >/dev/null; then
+    ck_warn "sshd (openssh-server) is not installed: customers will have no SFTP" "The installer installs it (dnf install openssh-server)."
+  else
+    ports="$(sshd -T 2>/dev/null | awk '$1=="port"{print $2}' | sort -un | paste -sd, - || true)"
+    if [ -n "$ports" ]; then ck_ok "SSH: sshd listens on port ${ports} (customers use it for SFTP)"
+    else ck_warn "SSH: sshd -T did not answer" "Check its configuration: sshd -t"; fi
+    while IFS="$(printf '\t')" read -r d v w; do
+      [ -n "$d" ] || continue
+      ck_warn "SSH: $d $v shuts hosting accounts out of SFTP" "$w." "It is your own sshd setting (OxPanel never changes it): add the group $TENANT_GROUP to it, or remove it." "Find it: grep -ri $d /etc/ssh/   then: systemctl reload sshd"
+    done <<<"$(sshd_exclusions)"
+  fi
+  rule="$(sftp_rule)"
+  case "$rule" in
+    required) ck_ok "SFTP address rule: required (each hosting account needs a list of allowed addresses; --sftp-address-rule optional or off)";;
+    optional) ck_ok "SFTP address rule: optional (only accounts with a list of addresses are limited to it)";;
+    *) ck_ok "SFTP address rule: off (no address checks; --sftp-address-rule required)";;
+  esac
+  if [ "$ours" -eq 1 ] && [ -e /usr/lib/systemd/system/oxpanel-update-check.timer ]; then
+    if unit_enabled oxpanel-update-check.timer; then ck_ok "daily update check: on (oxpanel-update-check.timer; oxpanel-ctl update status)"
+    else ck_ok "daily update check: off (install.sh --update-check switches it on)"; fi
+  fi
+}
+
+# What an update changes that the administrator must know, for
+# oxpanel-update --check (the update itself says it again at the end).
+update_check_notes() {
+  local have cur
+  cur="$(cur_version)"; have="$(php_installed_version)"
+  if [ -n "$have" ]; then
+    if [ "$(php_branch_of "$have")" = 8.0 ]; then note "PHP: $have, AlmaLinux's old default (WordPress calls it outdated); the update keeps it. Move every site to PHP $PHP_BRANCH: $PHP_SWITCH_CMD"
+    else note "PHP: $have"; fi
+  fi
+  if [ -n "$cur" ] && version_lt "${cur%%-*}" 0.5.6 && [ "$(sftp_rule)" != off ]; then
+    note "SFTP: from engine 0.5.6 on, hosting accounts sign in over SFTP only from addresses listed for them (rule: $(sftp_rule));"
+    note "  after the update an account without a list cannot use SFTP until you add one: sudo oxpanel-ctl sftp set-addresses ACCOUNT ADDRESS..."
+    note "  (or relax the rule: sudo /usr/share/oxpanel/install.sh --sftp-address-rule optional|off)"
+  fi
+}
+
 # ------------------------------------------------------------------ --check: is this server ready?
 # install.sh --check [the options of the planned install]: the checks the
 # install itself makes (the same functions), and those it cannot make on its
@@ -2878,6 +3130,8 @@ doctor() {
   if [ -n "$OPT_PUBLIC_IPV4" ] && ! valid_public_ipv4 "$OPT_PUBLIC_IPV4"; then ck_bad "--public-ipv4 '$OPT_PUBLIC_IPV4' is not a public IPv4 address (the installer stops)" "Give the address customers reach this server at."; fi
   if [ -n "$OPT_PUBLIC_IPV6" ] && ! valid_public_ipv6 "$OPT_PUBLIC_IPV6"; then ck_bad "--public-ipv6 '$OPT_PUBLIC_IPV6' is not a public IPv6 address (the installer stops)" "Give the address customers reach this server at."; fi
 
+  ck_php_ssh_updates "$ours"
+
   ck_head "Storage"
   base="$(home_base)"
   read -r target fstype opts <<<"$(fs_of "$base")"
@@ -2942,6 +3196,75 @@ doctor() {
 # brought an installer other than this one, the rest of the run is done by it
 # (it knows the new version's host steps). Same arguments; what this run
 # changed so far is carried over into its RESULT.
+# ------------------------------------------------------------------ --write-update-status
+# What the daily check (oxpanel-update-check.service) runs: the repository's
+# engine versions through dnf with this script's release key (gpgcheck and
+# repo_gpgcheck, exactly as an update reads them), and the channel's
+# latest.json, which must carry a good signature by the same key
+# (latest.json.asc) before anything in it is believed. The answer goes to
+# /var/lib/oxpanel/update/check (root only, key=value) for the engine, which
+# has no network itself. Nothing else changes.
+UPDATE_DIR=/var/lib/oxpanel/update
+one_line() { tr -d '\000-\037\177' | cut -c1-300; }
+json_value() { # <file> <key>: a string or bare value of a flat JSON object
+  sed -n "s/^[[:space:]]*\"$2\"[[:space:]]*:[[:space:]]*\"\{0,1\}\([^\",]*\)\"\{0,1\}[[:space:]]*,\{0,1\}[[:space:]]*\$/\1/p" "$1" | head -1
+}
+write_update_status() {
+  local out rc=0 newest="" installed result error="" notes="" security=no panel="" tmp url lj g signer
+  installed="$(cur_version)"
+  out="$( (repo_check_settings; repo_prepare; repo_versions oxpanel-daemon; printf 'VERSIONS %s\n' "$(printf '%s' "$REPO_VERSIONS" | tr '\n' ' ')") 2>&1 )" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    result=failed
+    error="$(printf '%s\n' "$out" | sed -n 's/^ERROR: //p' | tail -1 | one_line)"
+    [ -n "$error" ] || error="the repository could not be asked (exit $rc)"
+  else
+    newest="$(printf '%s\n' "$out" | sed -n 's/^VERSIONS //p' | tr ' ' '\n' | grep -E '^[0-9][0-9A-Za-z.+~_]*-[0-9A-Za-z.+~_]+$' | sort -V | tail -1 || true)"
+    if [ -z "$newest" ]; then result=failed; error="the repository offers no oxpanel-daemon package"
+    elif [ -n "$installed" ] && [ "$(vr_cmp "$newest" "$installed")" -le 0 ]; then result=up-to-date
+    else result=available; fi
+  fi
+  # latest.json: extra facts (release notes, security, the panel's version),
+  # believed only with a good signature by the release key.
+  if [ "$result" != failed ]; then
+    release_key
+    url="$(repo_root)/$(repo_channel)/latest.json"; lj="$FLAG_DIR/latest.json"
+    if curl -fsS --proto '=https,http' --connect-timeout 20 --max-time 60 -o "$lj" "$url" 2>/dev/null; then
+      g="$FLAG_DIR/gnupg"; mkdir -m 0700 "$g"
+      signer=""
+      if curl -fsS --proto '=https,http' --connect-timeout 20 --max-time 60 -o "$lj.asc" "$url.asc" 2>/dev/null \
+         && GNUPGHOME="$g" gpg --batch --quiet --import "$SIG_KEY" 2>/dev/null; then
+        signer="$(GNUPGHOME="$g" gpg --batch --status-fd 1 --verify "$lj.asc" "$lj" 2>/dev/null | awk '$2=="VALIDSIG"{print $NF}')" || signer=""
+      fi
+      if [ "$signer" = "$SIG_FPR" ]; then
+        notes="$(json_value "$lj" notes)"
+        case "$notes" in https://*) printf '%s' "$notes" | grep -Eq '^https://[A-Za-z0-9._~:/?#@!$&()*+,;=%-]{1,490}$' || notes="";; *) notes="";; esac
+        [ "$(json_value "$lj" security)" = true ] && security=yes
+        panel="$(json_value "$lj" panel)"; printf '%s' "$panel" | grep -Eq '^[0-9][0-9A-Za-z.+~_-]{0,63}$' || panel=""
+      else
+        result=failed; error="latest.json of the repository is not signed by the OxPanel release key ($(fmt_fpr "$SIG_FPR")): its notes are not believed. Do not use this repository"
+      fi
+    fi
+  fi
+  mkdir -p "$UPDATE_DIR"; chmod 0700 "$UPDATE_DIR"
+  tmp="$(mktemp "$UPDATE_DIR/.check.XXXXXX")"
+  {
+    echo "# Written by install.sh --write-update-status (oxpanel-update-check.service)."
+    echo "result=$result"
+    echo "checked=$(date +%s)"
+    echo "installed=$installed"
+    echo "available=$newest"
+    echo "channel=$(repo_channel)"
+    echo "repository=$(repo_root)"
+    echo "notes=$notes"
+    echo "security=$security"
+    echo "panel=$panel"
+    echo "error=$(printf '%s' "$error" | one_line)"
+  } >"$tmp"
+  chmod 0600 "$tmp"; mv -f "$tmp" "$UPDATE_DIR/check"
+  echo "update check: $result${newest:+ (newest $newest, installed ${installed:-none})}${error:+: $error}"
+  [ "$result" != failed ]
+}
+
 maybe_reexec() {
   local carry
   [ "$ENGINE_FROM_REPO" -eq 1 ] && [ -z "${OXPANEL_INSTALLER_REEXEC:-}" ] && [ -r "$PKG_INSTALLER" ] || return 0
@@ -2958,6 +3281,13 @@ main() {
   ORIG_ARGS=("$@")
   parse_args "$@"
   [ "$(id -u)" -eq 0 ] || { echo "ERROR: run as root (sudo ./install.sh)" >&2; exit 1; }
+  # The daily update check (oxpanel-update-check.service): asks, writes the
+  # answer for the engine, changes nothing else, logs nothing.
+  if [ "$OPT_WRITE_UPDATE_STATUS" -eq 1 ]; then
+    LOG=/dev/null
+    FLAG_DIR="$(mktemp -d)"; trap 'rm -rf "$FLAG_DIR"' EXIT
+    write_update_status; exit $?
+  fi
   # An update never asks anything (oxpanel-update runs it unattended).
   if [ "$OPT_UPDATE" -eq 1 ]; then OPT_YES=1; fi
   if [ -n "$OPT_TO" ] && [ "$OPT_UPDATE" -ne 1 ]; then echo "ERROR: --to goes with --update (oxpanel-update --to VERSION)" >&2; exit 1; fi
@@ -2968,6 +3298,7 @@ main() {
     mkdir -p "$STATE_DIR"; chmod 0700 "$STATE_DIR"
     : >>"$LOG"; chmod 0600 "$LOG"
   fi
+  LAST_RUN_VERSION="$(sed -n 's/^version=//p' "$STATE_DIR/status" 2>/dev/null | tail -1 || true)"
   load_answers
   # A release bundle that contains the panel installs it (--no-panel: not).
   # Not for a run from the repository: the panel comes from --panel-rpm there.
@@ -2992,7 +3323,7 @@ main() {
     rm -rf "$OXPANEL_INSTALLER_REEXEC"
   fi
   local origin=""
-  if [ -n "$SELF" ] && [ "$(readlink -f "$SELF" 2>/dev/null)" = "$PKG_INSTALLER" ]; then origin=", from $(rpm -qf --qf '%{NAME}-%{VERSION}-%{RELEASE}' "$PKG_INSTALLER" 2>/dev/null)"; fi
+  if [ -n "$SELF" ] && [ "$(readlink -f "$SELF" 2>/dev/null)" = "$PKG_INSTALLER" ]; then origin=", from $(rpm -qf --qf '%{NAME}-%{VERSION}-%{RELEASE}' "$PKG_INSTALLER" 2>/dev/null || echo 'no package')"; fi
   [ -n "$HERE" ] || origin=", read from a pipe: unattended"
   say "OxPanel installer $INSTALLER_VERSION ($(date -u +%FT%TZ)$origin); log: $([ "$OPT_CHECK" -eq 1 ] && echo "none (--check writes nothing)" || echo "$LOG")"
   test_key_banner
@@ -3021,7 +3352,10 @@ main() {
       note "the engine was changed to $(cur_version) outside this installer (its last run finished with $last): this run completes the installer's steps for it"
     fi
   fi
-  if [ "$OPT_CHECK" -eq 1 ]; then say "RESULT: preflight ok"; exit 0; fi
+  if [ "$OPT_CHECK" -eq 1 ]; then
+    if [ "$OPT_UPDATE" -eq 1 ]; then update_check_notes; fi
+    say "RESULT: preflight ok"; exit 0
+  fi
 
   # Decisions come first so that the rest can run unattended.
   decide OPT_FAIL2BAN "Login banning: fail2ban watches sshd's log in the journal and blocks an address
@@ -3046,6 +3380,7 @@ enabled afterwards (fail2ban needs its updates). Disable it later with: dnf conf
   remember_php_network
   remember_choice swap "$(swap_choice)"
   remember_choice keep_rpcbind "$(keep_rpcbind_choice)"
+  remember_choice update_check "$(update_check_choice)"
   say "decisions: fail2ban=${OPT_FAIL2BAN:-no} epel=${OPT_EPEL:-no} quota=${OPT_QUOTA:-no} reboot=${OPT_REBOOT:-no} mariadb=$OPT_MARIADB php=$OPT_PHP php_network=$(php_network_choice) swap=$(swap_choice) keep_rpcbind=$(keep_rpcbind_choice) nodejs=$OPT_NODEJS dns=$(dns_wanted && echo yes || echo no) mail=$(mail_wanted && echo yes || echo no) db_browser=$(dbb_wanted && echo yes || echo no)$([ "$INTERACTIVE" -eq 1 ] && echo ' (interactive)' || echo ' (unattended)')"
 
   if ! installed php-fpm && [ ! -e "$STATE_DIR/php-fpm-installed-by-installer" ]; then : >"$STATE_DIR/php-fpm-installed-by-installer"; fi
@@ -3055,6 +3390,7 @@ enabled afterwards (fail2ban needs its updates). Disable it later with: dnf conf
   PANEL_NAME_BEFORE="$(sed -n 's/^NAME=//p' /etc/oxpanel-panel/setup.conf 2>/dev/null | tail -1 || true)"
   stage swap     "swap file (when the server has no swap)"       stage_swap
   stage nodejs   "Node.js 22 module stream"                      stage_nodejs
+  stage php-stream "PHP 8.3 module stream (AlmaLinux AppStream)"  stage_php_stream
   stage engine   "OxPanel engine package"                        stage_engine
   if stage_selected engine; then maybe_reexec; fi
   stage selinux  "SELinux booleans and the OxPanel policy module" stage_selinux
@@ -3237,6 +3573,38 @@ everything else is installed and checked, or leave it to you and tell you exactl
 # that came with the engine package.
 again_cmd() { if [ -n "$HERE" ]; then printf '%s/install.sh' "$HERE"; else printf '%s' "$PKG_INSTALLER"; fi; }
 
+# What the administrator must know after this run, in plain words (not
+# warnings: nothing went wrong).
+finish_notices() {
+  local rule
+  rule="$(sftp_rule)"
+  # The last finished installer run was for an engine before 0.5.6 (which
+  # had no SFTP address rule): this run is the update to it. (Read before
+  # anything ran: also right after oxpanel-update or the hosted installer
+  # handed over to the new package's installer.)
+  if [ -n "$LAST_RUN_VERSION" ] && version_lt "${LAST_RUN_VERSION%%-*}" 0.5.6 && [ "$rule" != off ]; then
+    say ""
+    say "SFTP now needs allowed addresses (new in engine 0.5.6)"
+    if [ "$rule" = required ]; then
+      say "  Hosting accounts can sign in over SFTP only from the addresses listed for them."
+      say "  An account without a list cannot use SFTP at all until you add one."
+    else
+      say "  Hosting accounts with a list of addresses can sign in over SFTP only from those (rule: optional)."
+    fi
+    say "  Add the addresses an account may use (in the panel, or here on the server):"
+    say "      sudo oxpanel-ctl sftp set-addresses ACCOUNT 203.0.113.7 198.51.100.0/24"
+    say "  Or relax the rule for the whole server:"
+    say "      sudo /usr/share/oxpanel/install.sh --sftp-address-rule optional   (only accounts with a list are limited)"
+    say "      sudo /usr/share/oxpanel/install.sh --sftp-address-rule off        (no address checks)"
+  fi
+  if flag_is php-old; then
+    say ""
+    say "PHP: this server runs PHP $(php_installed_version), AlmaLinux's old default (WordPress calls it outdated)."
+    say "  Move every site to PHP $PHP_BRANCH (the extensions are kept, each account's PHP is restarted):"
+    say "      $PHP_SWITCH_CMD"
+  fi
+}
+
 finish() {
   local n w reboot=no
   n="$(wc -l <"$CHANGE_FILE")"; w="$(wc -l <"$WARN_FILE")"
@@ -3259,10 +3627,11 @@ finish() {
   fi
   printf 'result=ok\nversion=%s\nchanges=%s\nwarnings=%s\nreboot_required=%s\nfinished=%s\n' "$(cur_version)" "$n" "$w" "$reboot" "$(date -u +%FT%TZ)" >"$STATE_DIR/status"
   # What a full run decided about the optional base components, for --update.
-  if [ -z "$OPT_ONLY" ]; then printf 'mariadb=%s\nphp=%s\nnodejs=%s\nphp_network=%s\nswap=%s\nkeep_rpcbind=%s\n' "$OPT_MARIADB" "$OPT_PHP" "$OPT_NODEJS" "$(php_network_choice)" "$(swap_choice)" "$(keep_rpcbind_choice)" >"$CHOICES_FILE"; fi
+  if [ -z "$OPT_ONLY" ]; then printf 'mariadb=%s\nphp=%s\nnodejs=%s\nphp_network=%s\nswap=%s\nkeep_rpcbind=%s\nupdate_check=%s\n' "$OPT_MARIADB" "$OPT_PHP" "$OPT_NODEJS" "$(php_network_choice)" "$(swap_choice)" "$(keep_rpcbind_choice)" "$(update_check_choice)" >"$CHOICES_FILE"; fi
   if [ -n "$(repo_marker root)" ]; then
     say "Updates come from $(repo_marker root) (channel $(repo_marker channel)): sudo oxpanel-update   (oxpanel-update --check: only look)"
   fi
+  finish_notices
   if [ "$reboot" = yes ]; then
     say "RESULT: ok changes=$n warnings=$w reboot_required=yes"
     if [ "$OPT_REBOOT" = yes ]; then
