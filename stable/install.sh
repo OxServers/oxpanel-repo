@@ -22,7 +22,7 @@
 # /var/lib/oxpanel-installer/status. Licence: Apache-2.0.
 set -euo pipefail
 
-INSTALLER_VERSION="0.5.6"
+INSTALLER_VERSION="0.5.7"
 
 # ---------------------------------------------------------------------------
 # The OxPanel repository (static files: docs/RELEASING.md). Packages come from
