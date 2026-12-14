@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>OxPanel engine: release notes</title>
+<style>
+:root { color-scheme: light dark; --fg: #1d2127; --muted: #5b6370; --bg: #ffffff;
+  --line: #d9dde3; --code-bg: #f3f5f7; --link: #0b5cad; --mark: #fff6d6; }
+@media (prefers-color-scheme: dark) {
+  :root { --fg: #e6e8eb; --muted: #a2a9b4; --bg: #15181c; --line: #343a42;
+    --code-bg: #1f242a; --link: #79b4ff; --mark: #3a3418; }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Liberation Sans", Arial, sans-serif; }
+main { max-width: 48rem; margin: 0 auto; padding: 1.25rem 1rem 3rem; overflow-wrap: break-word; }
+h1 { font-size: 1.75rem; line-height: 1.25; margin: 0.5rem 0 1rem; }
+h2 { font-size: 1.4rem; line-height: 1.3; margin: 2.25rem 0 0.75rem; padding-top: 0.5rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.1rem; margin: 1.5rem 0 0.5rem; }
+h2:target, h3:target { background: var(--mark); }
+a { color: var(--link); }
+a.anchor { color: var(--muted); text-decoration: none; font-weight: normal; margin-left: 0.35rem; opacity: 0.5; }
+a.anchor:hover, a.anchor:focus { opacity: 1; }
+ul, ol { padding-left: 1.4rem; }
+li { margin: 0.3rem 0; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.9em;
+  background: var(--code-bg); border-radius: 4px; padding: 0.1em 0.3em; }
+pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.75rem; overflow-x: auto; line-height: 1.45; }
+pre code { background: none; padding: 0; font-size: 0.875rem; white-space: pre; }
+.table { overflow-x: auto; margin: 1rem 0; }
+table { border-collapse: collapse; min-width: 100%; font-size: 0.95rem; }
+th, td { border: 1px solid var(--line); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+th { background: var(--code-bg); }
+hr { border: 0; border-top: 1px solid var(--line); margin: 2rem 0; }
+footer { color: var(--muted); font-size: 0.875rem; margin-top: 3rem; }
+</style>
+</head>
+<body>
+<main>
+<h1 id="oxpanel-engine-release-notes">OxPanel engine: release notes</h1>
+<p>OxPanel is a hosting control panel for AlmaLinux 9. It has two parts, each with its own version number:</p>
+<ul>
+<li>the <strong>engine</strong> (this repository, open source): the service that does the work on the server: websites, PHP, applications, HTTPS certificates, email, DNS, databases, backups, disk limits;</li>
+<li>the <strong>panel</strong>: the web pages that administrators, resellers and customers sign in to. It is a separate product with its own release notes and is not described here.</li>
+</ul>
+<p>This page lists every engine release, newest first, in plain words. For the full technical detail of a version, see the upgrade notes in the handbook, §12 and the feature list.</p>
+<h2 id="how-to-update">How to update <a class="anchor" href="#how-to-update" aria-label="Link to this section">#</a></h2>
+<p>On a server installed from the OxPanel package repository (engine 0.5.1 and later), one command updates the engine and runs every step of the installer for the new version:</p>
+<pre><code class="language-sh">sudo oxpanel-update --check     # shows what would change; changes nothing
+sudo oxpanel-update             # the update</code></pre>
+<p>An update keeps the options the server was installed with and adds no optional feature by itself. Nothing updates OxPanel automatically: ordinary <code>dnf upgrade</code> runs never touch it. To update the panel at the same time, give the panel&#x27;s package file to the same command: <code>sudo oxpanel-update --panel-rpm /path/to/oxpanel-panel-….rpm</code>.</p>
+<p>A server installed from a release folder (any version before the repository existed) moves to the repository once with:</p>
+<pre><code class="language-sh">curl -fsSL https://repo.oxpanel.io/install.sh | sudo bash -s -- --update</code></pre>
+<p>From then on, <code>sudo oxpanel-update</code>. Details: handbook §12.1.</p>
+<h2 id="which-versions-were-published">Which versions were published <a class="anchor" href="#which-versions-were-published" aria-label="Link to this section">#</a></h2>
+<p>The signed package repository, <code>repo.oxpanel.io</code>, has carried engine releases since <strong>0.5.2</strong> (published on 2026-12-08). Versions 0.5.2 to 0.5.7 are available there, on both the <code>stable</code> and the <code>testing</code> channel. Earlier versions were tagged in this repository but never published as downloadable packages; 0.5.1 in particular was replaced by 0.5.2 before it was published.</p>
+<div class="table"><table>
+<tr><th>Engine</th><th>Released</th><th>In short</th><th>Published in the repository</th></tr>
+<tr><td><a href="#0.5.7">0.5.7</a></td><td>2026-12-14</td><td>Release notes on the package site, no false error when webmail starts</td><td>Yes</td></tr>
+<tr><td><a href="#0.5.6">0.5.6</a></td><td>2026-12-13</td><td>PHP 8.3, SFTP only from allowed addresses, update notice and updates from the panel</td><td>Yes</td></tr>
+<tr><td><a href="#0.5.5">0.5.5</a></td><td>2026-12-13</td><td>AlmaLinux 9.9 file manager fix, safer local mail, swap file, rpcbind off</td><td>Yes</td></tr>
+<tr><td><a href="#0.5.4">0.5.4</a></td><td>2026-12-12</td><td>DNS checks ask every resolver; customers&#x27; PHP may connect out</td><td>Yes</td></tr>
+<tr><td><a href="#0.5.3">0.5.3</a></td><td>2026-12-12</td><td>The server check before installing</td><td>Yes</td></tr>
+<tr><td><a href="#0.5.2">0.5.2</a></td><td>2026-12-07</td><td>Database browser works again</td><td>Yes (first, 2026-12-08)</td></tr>
+<tr><td><a href="#0.5.1">0.5.1</a></td><td>2026-12-06</td><td>Signed repository, one-line install, <code>oxpanel-update</code></td><td>No (tag only)</td></tr>
+<tr><td><a href="#0.5.0">0.5.0</a></td><td>2026-12-06</td><td>Signed packages, disk limits on ext4, fixes for moved sites</td><td>No (tag only)</td></tr>
+<tr><td><a href="#0.4.0">0.4.0</a></td><td>2026-12-02</td><td>Redirects, error pages, protected folders, IP blocker, database browser, WordPress</td><td>No (tag only)</td></tr>
+<tr><td><a href="#0.3.2">0.3.2</a></td><td>2026-11-16</td><td>Certificates for the panel&#x27;s own name, backup download</td><td>No (tag only)</td></tr>
+<tr><td><a href="#0.3.1">0.3.1</a></td><td>2026-11-15</td><td>Safe default sending limits, the mail filter&#x27;s own resolver</td><td>No (tag only)</td></tr>
+<tr><td><a href="#0.3.0">0.3.0</a></td><td>2026-11-15</td><td>Built-in email and webmail</td><td>No (tag only)</td></tr>
+<tr><td><a href="#0.2.0">0.2.0</a></td><td>2026-11-14</td><td>First release</td><td>No (tag only)</td></tr>
+</table></div>
+<h2 id="which-engine-each-panel-version-needs">Which engine each panel version needs <a class="anchor" href="#which-engine-each-panel-version-needs" aria-label="Link to this section">#</a></h2>
+<div class="table"><table>
+<tr><th>Panel</th><th>Needs engine</th><th>Notes</th></tr>
+<tr><td>0.8.0</td><td>0.4.0 or newer</td><td>Released with engine 0.5.6. Its SFTP address list, real SSH port and update notice need engine 0.5.6; with an older engine the panel says so.</td></tr>
+<tr><td>0.7.0</td><td>0.4.0 or newer</td><td>Released with engine 0.5.4. Its site tools from 0.6.0 need engine 0.5.0 or newer.</td></tr>
+<tr><td>0.6.0</td><td>0.4.0 or newer</td><td>Released with engine 0.5.0. Its new site tools need engine 0.5.0; with 0.4.x they are not offered.</td></tr>
+<tr><td>0.5.0</td><td>0.4.0 or newer</td><td></td></tr>
+<tr><td>0.4.0</td><td>0.4.0 or newer</td><td>Released with engine 0.4.0.</td></tr>
+<tr><td>0.2.2</td><td>0.3.2 or newer</td><td>Released with engine 0.3.2.</td></tr>
+<tr><td>0.2.1</td><td>0.3.1 or newer</td><td>Released with engine 0.3.1.</td></tr>
+<tr><td>0.2.0</td><td>0.3.0 or newer</td><td>Released with engine 0.3.0.</td></tr>
+<tr><td>0.1.0</td><td>0.2.0 or newer</td><td>Released with engine 0.2.0.</td></tr>
+</table></div>
+<p><code>oxpanel-update --panel-rpm</code> checks this before it changes anything and refuses a combination that does not fit. The newest of both is recommended.</p>
+<hr>
+<h2 id="0.5.7">0.5.7 — 2026-12-14 <a class="anchor" href="#0.5.7" aria-label="Link to this section">#</a></h2>
+<p>A small release: the update notice links to release notes that live with the packages, and webmail no longer logs an error at every start.</p>
+<h3 id="0.5.7-improved">Improved <a class="anchor" href="#0.5.7-improved" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Release notes on the package site.</strong> This page is now also published with the packages, at <code>https://repo.oxpanel.io/release-notes.html</code>, with one address per version (for example <code>release-notes.html#0.5.7</code>). The &quot;what changed&quot; link of the update notice in the panel opens the new version&#x27;s section there, so it keeps working whatever happens to the source code&#x27;s repository. The page is plain and loads nothing from anywhere else; it is signed like the installer.</li>
+</ul>
+<h3 id="0.5.7-fixed">Fixed <a class="anchor" href="#0.5.7-fixed" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Webmail start-up message.</strong> Every time the webmail service started, its log said <code>Creating database schema... ERROR: [1] table contacts already exists … [FAILED]</code>, and webmail then started normally. Nothing was wrong: the database was already there. Webmail now only brings its database up to date when it starts, so a normal start logs no error. A database that is really damaged now stops the start, with the reason in the log (<code>journalctl -u oxpanel-webmail</code>), instead of being passed over. Your mailboxes&#x27; webmail contacts and settings are kept as they are.</li>
+</ul>
+<h3 id="0.5.7-after-updating">After updating <a class="anchor" href="#0.5.7-after-updating" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>Nothing to do by hand. Update with <code>sudo oxpanel-update</code>, or with &quot;Update now&quot; in the panel (0.8.0 or newer).</li>
+</ul>
+<h2 id="0.5.6">0.5.6 — 2026-12-13 <a class="anchor" href="#0.5.6" aria-label="Link to this section">#</a></h2>
+<p>New servers get PHP 8.3, SFTP sign-in is limited to addresses each customer has allowed, and the server now tells the panel when an update is available.</p>
+<h3 id="0.5.6-new">New <a class="anchor" href="#0.5.6-new" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>PHP 8.3 on new servers.</strong> A new install gets PHP 8.3 from AlmaLinux&#x27;s own packages (no outside repository), together with the extensions WordPress asks for. An existing server is never switched by an update: it keeps its PHP version until you run the switch command (see &quot;After updating&quot;). A choice of PHP version per site is planned for a later release.</li>
+<li><strong>SFTP only from allowed addresses.</strong> Each hosting account has a list of addresses (single addresses or ranges, IPv4 and IPv6) its SFTP sign-in is accepted from. The SSH service itself enforces the list, for sign-in with a key and with a password: from any other address the sign-in is refused before a password is even looked at. One rule for the whole server says how strict this is: <code>required</code> (the default: an account without a list cannot use SFTP at all), <code>optional</code> (only accounts that have a list are limited to it) or <code>off</code>. Your own administrator access over SSH is not touched.</li>
+<li><strong>Update notice.</strong> Once a day the server asks the OxPanel repository whether a newer engine exists, with the same signature checks as an update, and tells the panel. The check only looks; it never installs anything. <code>sudo oxpanel-ctl update status</code> shows the same answer.</li>
+<li><strong>Updating from the panel.</strong> The panel can ask the engine to start the update. It is the same <code>oxpanel-update</code> as on the command line, with the same signature checks, run on its own so that it survives the engine&#x27;s restart; the result (succeeded, or failed with the reason) is kept and shown afterwards. It updates the engine; the panel&#x27;s package is updated separately.</li>
+</ul>
+<h3 id="0.5.6-improved">Improved <a class="anchor" href="#0.5.6-improved" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>The real SSH port.</strong> The engine reports the port or ports the SSH service listens on, so the panel can show customers the right one instead of 22.</li>
+<li><strong>A warning when your own SSH settings shut customers out.</strong> A line such as <code>AllowUsers</code> or <code>AllowGroups</code> in your own SSH files can silently refuse every hosting account. <code>install.sh --check</code> and <code>sudo oxpanel-ctl sftp settings</code> now say so in plain words. OxPanel reports it and never edits files it did not create.</li>
+<li>An update also installs the PHP extensions WordPress asks for on a server that already has PHP. It does not change the PHP version.</li>
+</ul>
+<h3 id="0.5.6-fixed">Fixed <a class="anchor" href="#0.5.6-fixed" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>Suspending or deleting a hosting account no longer writes a warning to the log when nobody was signed in to its mailboxes.</li>
+<li>Deleting a hosting account no longer leaves its empty resource group behind in memory until the next restart.</li>
+<li>Cancelling an upload that was refused for lack of disk space no longer answers with an error.</li>
+</ul>
+<h3 id="0.5.6-after-updating">After updating <a class="anchor" href="#0.5.6-after-updating" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><p><strong>SFTP now needs allowed addresses.</strong> After the update the rule is <code>required</code>, so a hosting account without a list cannot sign in over SFTP until addresses are added: in the panel (0.8.0 or newer) on the SFTP page, or on the server:</p>
+<pre><code class="language-sh">sudo oxpanel-ctl sftp set-addresses NAME 203.0.113.7=office
+sudo oxpanel-ctl sftp addresses NAME</code></pre>
+<p>To relax the rule instead, run the installer once with <code>--sftp-address-rule optional</code> (or <code>off</code>); the choice is kept for later updates. The update prints this notice too.</p></li>
+<li><p><strong>PHP stays as it is until you switch it.</strong> If the server runs PHP 8.0, the update says so and prints the command that moves it to 8.3, keeps the installed extensions and restarts every hosting account&#x27;s PHP:</p>
+<pre><code class="language-sh">sudo /usr/share/oxpanel/install.sh --yes --php-version 8.3 --only php-stream,php</code></pre>
+<p>Check your sites afterwards; a site written for an older PHP may need changes.</p></li>
+<li>The daily update check is switched on by the update. To switch it off, run the installer once with <code>--no-update-check</code>.</li>
+</ul>
+<h2 id="0.5.5">0.5.5 — 2026-12-13 <a class="anchor" href="#0.5.5" aria-label="Link to this section">#</a></h2>
+<p>Repairs the file manager and one-click apps on AlmaLinux 9.9, and closes a way for one customer&#x27;s code to send forged mail to another customer.</p>
+<h3 id="0.5.5-fixed">Fixed <a class="anchor" href="#0.5.5-fixed" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>AlmaLinux 9.9: the file manager works again.</strong> The system update in AlmaLinux 9.9 (systemd 252-79) made a sandbox setting of the engine refuse the call the engine uses to keep every file operation inside a customer&#x27;s home. On 9.9 the file manager, copying and moving files, archives, custom error pages and one-click apps such as WordPress failed with &quot;The hosting engine failed&quot; in the panel (&quot;Function not implemented&quot; in the engine&#x27;s log). The engine no longer uses that setting. If your servers run AlmaLinux 9.9, update.</li>
+<li>The engine no longer writes a warning to its log twice a minute because the distribution&#x27;s own DNS service (<code>named.service</code>) is, correctly, not running.</li>
+</ul>
+<h3 id="0.5.5-security">Security <a class="anchor" href="#0.5.5-security" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Mail between customers.</strong> A customer&#x27;s program could hand mail with a forged sender to another customer&#x27;s mailbox through the server&#x27;s own port 25. Mail that arrives this way (from the server itself) is now checked exactly like mail from outside: sender checks (SPF, DMARC) and blocklists. Mail sent through websites, mailboxes, webmail and automatic replies is unchanged.</li>
+<li><strong>rpcbind switched off.</strong> The installer stops, disables and masks <code>rpcbind</code> (port 111), which OxPanel does not use and which security scans report, unless the server uses network file systems (NFS).</li>
+</ul>
+<h3 id="0.5.5-new">New <a class="anchor" href="#0.5.5-new" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>A swap file on servers without swap.</strong> Many rented servers come without any swap space, so a short peak in memory use can stop a service such as the database. The installer now creates a swap file when the server has none: 2 GB on servers with up to 2 GB of memory, the size of the memory up to 4 GB, and 4 GB above that, and never when it would leave less than 10 GB of disk free. Existing swap is left as it is.</li>
+</ul>
+<h3 id="0.5.5-after-updating">After updating <a class="anchor" href="#0.5.5-after-updating" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>If you added a temporary fix for the AlmaLinux 9.9 problem (a drop-in file for the engine&#x27;s service that sets <code>RestrictSUIDSGID=no</code>), remove it and run <code>sudo systemctl daemon-reload &amp;&amp; sudo systemctl restart oxpanel-daemon</code> (handbook §10).</li>
+<li>A customer&#x27;s application that sends mail to <code>localhost</code> port 25 without signing in still works, but its mail is now judged like mail from outside. Give it a mailbox login on port 587 instead.</li>
+<li>The update itself creates the swap file and switches rpcbind off, as a new install does; <code>install.sh --check</code> reports both. To keep a server without a swap file, use <code>--no-swap</code>; to keep rpcbind, use <code>--keep-rpcbind</code>. <code>--swap-size</code> chooses the size. These choices are remembered for later updates.</li>
+</ul>
+<h2 id="0.5.4">0.5.4 — 2026-12-12 <a class="anchor" href="#0.5.4" aria-label="Link to this section">#</a></h2>
+<p>DNS checks no longer give up when the first resolver of the server does not answer, and customers&#x27; PHP code may now connect to other servers.</p>
+<h3 id="0.5.4-fixed">Fixed <a class="anchor" href="#0.5.4-fixed" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>&quot;Does not resolve&quot; although DNS is correct.</strong> The engine&#x27;s own DNS checks (mail deliverability, the mail host&#x27;s reverse DNS, a domain&#x27;s name servers) asked only the first resolver listed in <code>/etc/resolv.conf</code>. Some providers&#x27; server images list a first resolver that never answers; the panel then said that correct names did not resolve. The engine now asks each resolver in turn (at most three, as the system does) and, when none answers, says that the server&#x27;s resolvers do not answer and names them, instead of blaming the name.</li>
+</ul>
+<h3 id="0.5.4-improved">Improved <a class="anchor" href="#0.5.4-improved" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Customers&#x27; PHP may connect out.</strong> WordPress updates and plugins, payment services, mail services and databases on other servers need PHP to open connections to other servers, which SELinux refused until now. The installer and the package now switch the SELinux setting <code>httpd_can_network_connect</code> on.</li>
+<li><code>install.sh --check</code> asks each resolver of the server and names any that do not answer, with how to remove them; it also says whether customers&#x27; PHP may connect out.</li>
+<li>A software library was updated (serde 1.0.230), because the version before was withdrawn by its authors.</li>
+</ul>
+<h3 id="0.5.4-after-updating">After updating <a class="anchor" href="#0.5.4-after-updating" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>Nothing to do by hand. To keep customers&#x27; PHP from connecting out, run the installer with <code>--no-php-network</code> (remembered for later updates; <code>--php-network</code> switches it on again).</li>
+</ul>
+<h2 id="0.5.3">0.5.3 — 2026-12-12 <a class="anchor" href="#0.5.3" aria-label="Link to this section">#</a></h2>
+<p>Adds a full check of a server before installing, and corrects a misleading message about login banning.</p>
+<h3 id="0.5.3-new">New <a class="anchor" href="#0.5.3-new" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>The server check.</strong> <code>install.sh --check</code>, with the options of the install you plan, now looks at everything the install needs: the system, other software, network, names, storage and packages. Each check is one line, marked as fine, a warning or a problem, with what to do; the last line says <code>CHECK: ready</code>, <code>ready, N warnings</code> or <code>not ready: …</code>. It changes nothing on the server. See handbook §3.0, &quot;Step by step&quot;.</li>
+</ul>
+<h3 id="0.5.3-fixed">Fixed <a class="anchor" href="#0.5.3-fixed" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>An update or another later run of the installer said, wrongly, that login banning (fail2ban) had not been requested, although it had been set up earlier and was still running. It now says that it is running and left as it is.</li>
+</ul>
+<h3 id="0.5.3-security">Security <a class="anchor" href="#0.5.3-security" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>A JSON library used by the engine was updated (serde_json 1.0.157) to correct three published advisories (RUSTSEC-2026-0649, -0650 and -0659). Another library (pin-project-lite) was updated because the version before was withdrawn by its authors.</li>
+</ul>
+<h3 id="0.5.3-documentation">Documentation <a class="anchor" href="#0.5.3-documentation" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>The handbook gained the installation step by step, and how to add the panel to a server installed without it.</li>
+</ul>
+<h2 id="0.5.2">0.5.2 — 2026-12-07 <a class="anchor" href="#0.5.2" aria-label="Link to this section">#</a></h2>
+<p>The first version published in the package repository. Corrects the database browser.</p>
+<h3 id="0.5.2-fixed">Fixed <a class="anchor" href="#0.5.2-fixed" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>The database browser works again.</strong> From 0.4.0 to 0.5.1, phpMyAdmin opened, but one of its own files was refused, so none of its JavaScript ran: the list of databases stayed empty and its pages did not work. The engine now allows that file (and still refuses every other PHP file of the package). Servers without the database browser are not affected.</li>
+</ul>
+<h3 id="0.5.2-after-updating">After updating <a class="anchor" href="#0.5.2-after-updating" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>Nothing to do: when the new engine starts it rewrites the database browser&#x27;s web server file and reloads it.</li>
+</ul>
+<h3 id="0.5.2-documentation">Documentation <a class="anchor" href="#0.5.2-documentation" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>The handbook gained a section on the DNS records the server itself needs before the install (handbook §2.1).</li>
+</ul>
+<h2 id="0.5.1">0.5.1 — 2026-12-06 <a class="anchor" href="#0.5.1" aria-label="Link to this section">#</a></h2>
+<p>Introduces the signed package repository, the one-line install and the <code>oxpanel-update</code> command. Not published itself: 0.5.2 was the first version in the repository.</p>
+<h3 id="0.5.1-new">New <a class="anchor" href="#0.5.1-new" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Install from the signed repository</strong> with one line: <code>curl -fsSL https://repo.oxpanel.io/install.sh | sudo bash</code>. The installer checks the newest package against the release key before it changes anything, and installs exactly the file it checked. Channels: <code>stable</code> and <code>testing</code> (<code>--channel</code>).</li>
+<li><strong><code>oxpanel-update</code></strong>: updates the engine from the repository and then runs every installer step of the new version. <code>--check</code> shows what would change, <code>--to VERSION</code> goes to a given version (going back works within one minor version, for example from 0.5.y to 0.5.x), and <code>--panel-rpm FILE</code> updates the panel after the engine, checking first that the two fit together.</li>
+<li>The installer now comes with the package (<code>/usr/share/oxpanel/install.sh</code>), so adding an optional feature later does not need a release folder.</li>
+<li>The repository is added to the server switched off for plain <code>dnf</code>, so ordinary system updates never update OxPanel without its installer steps.</li>
+</ul>
+<h3 id="0.5.1-fixed">Fixed <a class="anchor" href="#0.5.1-fixed" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><code>install.sh</code> stopped at its first line when it was read from a pipe (<code>curl … | bash</code>).</li>
+</ul>
+<h3 id="0.5.1-after-updating">After updating <a class="anchor" href="#0.5.1-after-updating" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>Nothing changes until you choose. To keep updating from release folders, run the new folder&#x27;s <code>sudo ./install.sh --yes</code> with your usual options. To move to the repository, run the hosted installer once with <code>--update</code> (see &quot;How to update&quot; above).</li>
+</ul>
+<h2 id="0.5.0">0.5.0 — 2026-12-06 <a class="anchor" href="#0.5.0" aria-label="Link to this section">#</a></h2>
+<p>Packages are now signed, disk limits work on ext4, and several fixes make it easier to move existing websites onto OxPanel.</p>
+<h3 id="0.5.0-security">Security <a class="anchor" href="#0.5.0-security" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Signed packages.</strong> Releases are signed with the OxServers release key (fingerprint in the README). <code>install.sh</code> checks every OxPanel package and the list of checksums against this key before it installs anything; an unsigned package is refused unless you give <code>--allow-unsigned</code>, and a package signed by another key or changed after signing is always refused.</li>
+<li><strong>Folders where scripts never run.</strong> PHP files in WordPress upload folders (and in upload folders a customer names) are refused (403) instead of run. On for new sites; existing sites keep their behaviour until you switch it on (see &quot;After updating&quot;).</li>
+</ul>
+<h3 id="0.5.0-new">New <a class="anchor" href="#0.5.0-new" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Disk limits on ext4.</strong> Until now disk limits needed the XFS file system. They now also work where the customers&#x27; files are on ext4, including the root file system. <code>install.sh --quota</code> switches them on while the server runs, without a reboot.</li>
+<li><strong>Blocked paths</strong>: a folder or one exact file per site that nobody can open from the web (403), up to 100 per site.</li>
+<li><strong>Application folders</strong>: pretty links for an application installed in a folder of a site (for example WordPress in <code>/blog</code>); the WordPress installer sets it by itself.</li>
+<li><strong>Scheduled tasks every minute, on the minute</strong>, for frameworks such as Laravel. How many each hosting account may have is an allowance (0 to 10, 0 by default) set by staff.</li>
+<li>Files in a site&#x27;s <code>/.well-known/</code> folder (such as <code>security.txt</code> and app or payment association files) are served as plain files.</li>
+</ul>
+<h3 id="0.5.0-fixed">Fixed <a class="anchor" href="#0.5.0-fixed" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><code>install.sh --check</code> created a folder and a log file on the server; it now writes nothing.</li>
+<li>At start-up the engine stops certificate requests left running by a previous run and removes the files they left behind.</li>
+</ul>
+<h3 id="0.5.0-after-updating">After updating <a class="anchor" href="#0.5.0-after-updating" aria-label="Link to this section">#</a></h3>
+<p>Use the 0.5.0 release folder&#x27;s <code>sudo ./install.sh --yes</code> with the options the server was installed with. Then:</p>
+<ul>
+<li><p>Scripts in upload folders: existing sites keep running PHP files in their upload folders until you switch the protection on. Look first, then apply:</p>
+<pre><code class="language-sh">sudo oxpanel-ctl web no-scripts-all           # lists every site and PHP files already in upload folders
+sudo oxpanel-ctl web no-scripts-all --apply   # switches the protection on for every site</code></pre></li>
+<li>Disk limits on ext4: nothing changes until you run <code>sudo ./install.sh --quota</code> once; then hosting accounts can be given disk limits.</li>
+</ul>
+<h2 id="0.4.0">0.4.0 — 2026-12-02 <a class="anchor" href="#0.4.0" aria-label="Link to this section">#</a></h2>
+<p>Six new tools for websites: redirects, custom error pages, password-protected folders, an IP blocker, a database browser and one-click WordPress.</p>
+<h3 id="0.4.0-new">New <a class="anchor" href="#0.4.0-new" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Redirects, custom error pages, password-protected folders and an IP blocker</strong>, per site. Every change is checked by the web server before it is applied.</li>
+<li><strong>The database browser</strong> (optional): phpMyAdmin, opened from the panel with a single-use sign-on that sees only the hosting account&#x27;s own databases. It runs as its own service under its own name (by default <code>db.</code> followed by the server&#x27;s host name).</li>
+<li><strong>One-click apps, WordPress first</strong>: downloaded and checked, then installed as the customer&#x27;s own account. Installations are listed and can be removed; the administrator password can be reset and automatic updates switched on or off.</li>
+</ul>
+<h3 id="0.4.0-fixed">Fixed <a class="anchor" href="#0.4.0-fixed" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>Email: the spam filter (Rspamd) is now restarted instead of reloaded when its listeners change, so ports opened by the package&#x27;s default configuration close on servers where Rspamd was already running.</li>
+</ul>
+<h3 id="0.4.0-after-updating">After updating <a class="anchor" href="#0.4.0-after-updating" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>The database browser is not installed by an update. Add it with <code>install.sh --db-browser</code>; its name must point at the server so that it can get a certificate.</li>
+<li>One-click apps need PHP&#x27;s command line, curl, MariaDB and php-mysqlnd; the engine reports when they are missing.</li>
+<li>On a server where Rspamd was already running before email was switched on, run <code>sudo systemctl restart rspamd</code> once.</li>
+<li>Existing sites keep exactly the configuration they had until a customer uses one of the new tools.</li>
+</ul>
+<h2 id="0.3.2">0.3.2 — 2026-11-16 <a class="anchor" href="#0.3.2" aria-label="Link to this section">#</a></h2>
+<p>Lets the panel get an automatic certificate for its own address, and adds backup downloads.</p>
+<h3 id="0.3.2-new">New <a class="anchor" href="#0.3.2-new" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Certificates for names that are not websites</strong>, such as the panel&#x27;s own address: the engine obtains and renews them like site certificates.</li>
+<li><strong>Backup download</strong>: a file of a finished backup can be downloaded piece by piece, and checked against the backup&#x27;s list of files.</li>
+<li>The engine reports the server&#x27;s public addresses and whether login banning is on.</li>
+<li>Installer: <code>--public-ipv4</code> and <code>--public-ipv6</code> set the addresses shown to customers; <code>--only</code> accepts a list of stages.</li>
+</ul>
+<h3 id="0.3.2-improved">Improved <a class="anchor" href="#0.3.2-improved" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>When a certificate request fails, the reason given is the certificate client&#x27;s own last message, not a generic system message.</li>
+<li>A certificate request for such a name that the administrator starts by hand no longer waits for the automatic pause between attempts.</li>
+</ul>
+<h3 id="0.3.2-after-updating">After updating <a class="anchor" href="#0.3.2-after-updating" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>If you copied a certificate onto the panel by hand with a scheduled job, remove that job before updating, then check the panel&#x27;s certificate. The steps are in handbook §12.2.</li>
+</ul>
+<h2 id="0.3.1">0.3.1 — 2026-11-15 <a class="anchor" href="#0.3.1" aria-label="Link to this section">#</a></h2>
+<p>Sets safe default sending limits for email, and gives the mail filter its own DNS resolver.</p>
+<h3 id="0.3.1-new">New <a class="anchor" href="#0.3.1-new" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>The mail filter&#x27;s own DNS resolver</strong> (Unbound, on the server only). Spam blocklists answer it, unlike public resolvers. Set up by <code>install.sh --mail</code> unless <code>--no-mail-resolver</code>; the server&#x27;s own resolver settings are not touched.</li>
+</ul>
+<h3 id="0.3.1-improved">Improved <a class="anchor" href="#0.3.1-improved" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Email sending limits.</strong> The server&#x27;s default limits are now low (30 recipients an hour per hosting account, 20 per mailbox) and can be changed. A hosting account&#x27;s limits come from its own setting, then its plan, then the server default. Unlimited is only ever an explicit choice.</li>
+</ul>
+<h3 id="0.3.1-after-updating">After updating <a class="anchor" href="#0.3.1-after-updating" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>Limits that were exactly the old defaults follow the new default; other values are kept.</li>
+<li>The resolver is added at the next <code>install.sh --mail</code> run; a plain <code>install.sh --yes</code> keeps the email settings it finds.</li>
+</ul>
+<h2 id="0.3.0">0.3.0 — 2026-11-15 <a class="anchor" href="#0.3.0" aria-label="Link to this section">#</a></h2>
+<p>Adds email: mailboxes, forwarders, automatic replies, spam filtering and webmail.</p>
+<h3 id="0.3.0-new">New <a class="anchor" href="#0.3.0-new" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Email, optional</strong> (<code>install.sh --mail</code>): Postfix, Dovecot and Rspamd, set up entirely by OxPanel. Mail domains can use this server, another provider, or no email at all.</li>
+<li><strong>Mailboxes</strong> kept in the hosting account&#x27;s own folder with their own size limits; <strong>forwarders</strong>, <strong>catch-all</strong> addresses and <strong>automatic replies</strong>. Passwords are stored only as hashes.</li>
+<li><strong>DKIM signing</strong> with a key per domain that can be rotated; MX, SPF, DKIM, DMARC and mail-app setting records are kept in hosted DNS zones, or listed for the customer to create elsewhere. Mail apps connect only over encrypted connections.</li>
+<li><strong>Sending rules</strong>: a mailbox sends only as its own address; websites send as an address of their own hosting account&#x27;s domains; hourly sending limits per hosting account and per mailbox; suspended accounts cannot sign in or send.</li>
+<li><strong>Webmail</strong> (Roundcube) at <code>webmail.</code> followed by the domain, HTTPS only.</li>
+<li>The mail queue, deliverability checks, email in backups and in the deletion of a customer.</li>
+</ul>
+<h3 id="0.3.0-after-updating">After updating <a class="anchor" href="#0.3.0-after-updating" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>Nothing changes for servers without email. Switch email on afterwards with <code>install.sh --mail</code>.</li>
+</ul>
+<h2 id="0.2.0">0.2.0 — 2026-11-14 <a class="anchor" href="#0.2.0" aria-label="Link to this section">#</a></h2>
+<p>The first release: a complete hosting engine for AlmaLinux 9 with SELinux enforcing.</p>
+<h3 id="0.2.0-new">New <a class="anchor" href="#0.2.0-new" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Hosting accounts</strong>, each a separate system user with its own private folder and its own limits for memory, processor, processes, disk space and number of files (disk limits on XFS). Suspending an account makes its sites answer &quot;temporarily unavailable&quot; without touching its files.</li>
+<li><strong>Websites</strong> on Nginx, with aliases, per-site access and error logs, and <strong>PHP</strong> running as the account itself, with PHP settings per site.</li>
+<li><strong>Node.js (22 or newer) and Python applications</strong> behind the web server.</li>
+<li><strong>HTTPS</strong>: uploaded certificates or certificates from Let&#x27;s Encrypt and other authorities (including ZeroSSL and Google with External Account Binding), <strong>Automatic HTTPS</strong> for every site, redirect to HTTPS and HSTS.</li>
+<li><strong>SFTP</strong> for customers, with keys and optional passwords, confined to their own folder.</li>
+<li><strong>MariaDB databases</strong> and database users, with a trash: deleted databases are kept 30 days and can be restored under a new name.</li>
+<li><strong>Backups and restores</strong>, with databases, on demand and on a schedule; backups of deleted customers can be kept.</li>
+<li><strong>A file manager</strong>: list, read, edit, upload, move, copy, delete, compress and extract files, always as the customer and inside their own folder.</li>
+<li><strong>DNS hosting</strong> with DNSSEC.</li>
+<li><strong>Scheduled tasks</strong> (PHP, Node.js or Python scripts, or a page of the customer&#x27;s own site).</li>
+<li><strong>Deleting a customer with everything</strong> in one step, optionally after a final backup.</li>
+<li><strong>The installer</strong> (<code>install.sh</code>), with optional login banning (fail2ban) for SSH and SFTP password guessing.</li>
+</ul>
+<footer>The OxPanel engine's release notes, as published with the packages (docs/RELEASE-NOTES.md of the engine's source).</footer>
+</main>
+</body>
+</html>
