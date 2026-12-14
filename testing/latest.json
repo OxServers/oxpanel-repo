@@ -1,9 +1,9 @@
 {
   "channel": "testing",
-  "engine": "0.5.7-1.el9",
-  "versions": ["0.5.3-1.el9", "0.5.4-1.el9", "0.5.5-1.el9", "0.5.6-1.el9", "0.5.7-1.el9"],
-  "installer": "0.5.7",
-  "notes": "https://repo.oxpanel.io/release-notes.html#0.5.7",
+  "engine": "0.5.8-1.el9",
+  "versions": ["0.5.4-1.el9", "0.5.5-1.el9", "0.5.6-1.el9", "0.5.7-1.el9", "0.5.8-1.el9"],
+  "installer": "0.5.8",
+  "notes": "https://repo.oxpanel.io/release-notes.html#0.5.8",
   "security": false,
-  "updated": "2026-12-13T23:54:36Z"
+  "updated": "2026-12-14T19:21:12Z"
 }

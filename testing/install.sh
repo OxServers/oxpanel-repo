@@ -19,10 +19,11 @@
 # MariaDB, masking a PHP-FPM you already use. It never disables a firewall.
 #
 # Log: /var/log/oxpanel-install.log. Result of the last run:
-# /var/lib/oxpanel-installer/status. Licence: Apache-2.0.
+# /var/lib/oxpanel-installer/status. Copyright (c) 2026 OxServers LTD; proprietary
+# from 0.5.8 on (LICENSE; versions up to 0.5.7 were Apache-2.0).
 set -euo pipefail
 
-INSTALLER_VERSION="0.5.7"
+INSTALLER_VERSION="0.5.8"
 
 # ---------------------------------------------------------------------------
 # The OxPanel repository (static files: docs/RELEASING.md). Packages come from
@@ -73,7 +74,7 @@ OPT_UPDATE=0 OPT_TO="" OPT_CHANNEL="" OPT_FORCE_ROLLBACK=0
 OPT_MARIADB_CLI="" OPT_PHP_CLI="" OPT_NODEJS_CLI=""
 OPT_PHP_NETWORK=""
 OPT_SWAP="" OPT_SWAP_SIZE="" OPT_KEEP_RPCBIND=""
-OPT_PHP_VERSION="" OPT_UPDATE_CHECK="" OPT_WRITE_UPDATE_STATUS=0 OPT_SFTP_ADDRESS_RULE=""
+OPT_PHP_VERSION="" OPT_UPDATE_CHECK="" OPT_WRITE_UPDATE_STATUS=0 OPT_SFTP_ADDRESS_RULE="" OPT_DB_DISK_RULE=""
 ENGINE_FROM_REPO=0 ENGINE_REPO_CURRENT=0
 CHOICES_FILE=/var/lib/oxpanel-installer/choices
 PANEL_NAME_BEFORE=""
@@ -119,6 +120,8 @@ flag_is() { [ -e "$FLAG_DIR/$1" ]; }
 usage() {
   cat <<'EOF'
 OxPanel installer (AlmaLinux 9)
+Copyright (c) 2026 OxServers LTD. Proprietary software: see LICENSE (for use on
+servers operated by OxServers LTD or under a written agreement with it).
 
 Usage: install.sh [options] [oxpanel-daemon-*.rpm]
        curl -fsSL https://repo.oxpanel.io/install.sh | sudo bash [-s -- options]
@@ -222,6 +225,14 @@ Updates (from the repository; what oxpanel-update runs)
                         default): an account without a list cannot use SFTP at all;
                         optional: only accounts with a list are limited to it; off:
                         no address checks. Kept for later runs
+  --db-disk-rule R      enforce, report or off: do live databases count toward a
+                        hosting account's disk limit? enforce: yes, its file quota
+                        shrinks as its databases grow and writing to its databases
+                        is paused while files + mail + databases exceed the limit
+                        (reading and deleting keep working); report: measured and
+                        shown, nothing paused; off: not checked. Default: enforce on
+                        a new install, report on a server updated from an engine
+                        before 0.5.8. Kept for later runs
   --keep-rpcbind        leave rpcbind (the RPC port mapper, port 111) as it is. By
                         default it is stopped, disabled and masked, because only NFS
                         needs it; a server that uses NFS (mounted, in /etc/fstab, or
@@ -345,6 +356,8 @@ parse_args() {
       --write-update-status) OPT_WRITE_UPDATE_STATUS=1;;
       --sftp-address-rule) [ $# -ge 2 ] || die "--sftp-address-rule needs required, optional or off"; OPT_SFTP_ADDRESS_RULE="$2"; shift
                            case "$OPT_SFTP_ADDRESS_RULE" in required|optional|off) ;; *) die "--sftp-address-rule: '$OPT_SFTP_ADDRESS_RULE' is not required, optional or off";; esac;;
+      --db-disk-rule) [ $# -ge 2 ] || die "--db-disk-rule needs enforce, report or off"; OPT_DB_DISK_RULE="$2"; shift
+                      case "$OPT_DB_DISK_RULE" in enforce|report|off) ;; *) die "--db-disk-rule: '$OPT_DB_DISK_RULE' is not enforce, report or off";; esac;;
       --mask-php-fpm) OPT_MASK_PHPFPM=yes;;
       --no-mariadb) OPT_MARIADB=no; OPT_MARIADB_CLI=1;;
       --harden-existing-mariadb) OPT_HARDEN_EXISTING=yes;;
@@ -462,6 +475,7 @@ load_answers() {
       update_check) [ -n "$OPT_UPDATE_CHECK" ] || OPT_UPDATE_CHECK="$(yesno_value "$key" "$val")";;
       php_version) [ -n "$OPT_PHP_VERSION" ] || { [ "$val" = 8.3 ] || die "$OPT_ANSWERS:$n: php_version: '$val' is not offered (8.3)"; OPT_PHP_VERSION="$val"; };;
       sftp_address_rule) [ -n "$OPT_SFTP_ADDRESS_RULE" ] || { case "$val" in required|optional|off) OPT_SFTP_ADDRESS_RULE="$val";; *) die "$OPT_ANSWERS:$n: sftp_address_rule: '$val' is not required, optional or off";; esac; };;
+      db_disk_rule) [ -n "$OPT_DB_DISK_RULE" ] || { case "$val" in enforce|report|off) OPT_DB_DISK_RULE="$val";; *) die "$OPT_ANSWERS:$n: db_disk_rule: '$val' is not enforce, report or off";; esac; };;
       swap) [ -n "$OPT_SWAP" ] || OPT_SWAP="$(yesno_value "$key" "$val")";;
       swap_size) [ -n "$OPT_SWAP_SIZE" ] || { swap_size_mb "$val" >/dev/null || die "$OPT_ANSWERS:$n: swap_size: '$val' is not a size from 256M to 64G (e.g. 2G or 1536M)"; OPT_SWAP_SIZE="$val"; };;
       db_browser) [ -n "$OPT_DB_BROWSER" ] || OPT_DB_BROWSER="$(yesno_value "$key" "$val")";;
@@ -1300,6 +1314,35 @@ env_block_content() {
   dbb_env_lines
   public_env_lines
   sftp_rule_lines
+  db_disk_rule_lines
+}
+
+# The database disk rule (OXPANEL_DB_DISK_RULE, engine 0.5.8): the one given
+# (--db-disk-rule), else what the block says; absent from the block: enforce
+# on a new server, report on one that ran an older installer or already has
+# hosting accounts — an update never starts pausing customers' databases.
+db_disk_rule_lines() {
+  if [ -n "$OPT_DB_DISK_RULE" ]; then echo "OXPANEL_DB_DISK_RULE=$OPT_DB_DISK_RULE"
+  elif env_block_current | grep -Eq '^OXPANEL_DB_DISK_RULE='; then env_block_current | grep -E '^OXPANEL_DB_DISK_RULE=' | tail -1
+  elif [ -n "$LAST_RUN_VERSION" ] || [ "$(count_files /var/lib/oxpanel/tenants)" -gt 0 ]; then echo "OXPANEL_DB_DISK_RULE=report"
+  else echo "OXPANEL_DB_DISK_RULE=enforce"; fi
+}
+# The rule in force, or the one this run will write (--check on a new
+# server: enforce).
+db_disk_rule() {
+  local r
+  r="$(sed -n 's/^OXPANEL_DB_DISK_RULE=//p' "$ENV_FILE" 2>/dev/null | tail -1 | tr -d '"'"'"' ')"
+  [ -n "$OPT_DB_DISK_RULE" ] && r="$OPT_DB_DISK_RULE"
+  [ -n "$r" ] || r="$(db_disk_rule_lines | sed -n 's/^OXPANEL_DB_DISK_RULE=//p')"
+  printf '%s' "${r:-report}"
+}
+# Accounts over their disk limit as the engine measures now (files, mail and
+# live databases), one per line: "ACCOUNT TOTAL_MB LIMIT_MB FILES_MB DB_MB".
+# Under report this pauses nothing. Empty when the engine cannot be asked.
+db_disk_over_accounts() {
+  oxpanel-ctl host disk-check --over 2>/dev/null | awk '
+    /^tenant=/ { for (i = 1; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] }
+      printf "%s %d %d %d %d\n", v["tenant"], v["total"] / 1048576, v["limit"] / 1048576, v["files"] / 1048576, v["databases"] / 1048576 }'
 }
 
 # The SFTP address rule (OXPANEL_SFTP_ADDRESS_RULE): the one given
@@ -2733,6 +2776,13 @@ ck_php_ssh_updates() {
     optional) ck_ok "SFTP address rule: optional (only accounts with a list of addresses are limited to it)";;
     *) ck_ok "SFTP address rule: off (no address checks; --sftp-address-rule required)";;
   esac
+  rule="$(db_disk_rule)"
+  over="$(oxpanel-ctl host info 2>/dev/null | sed -n 's/^db_disk_rule=.* db_disk_accounts_over=\([0-9]*\) .*/\1/p')"
+  case "$rule" in
+    enforce) ck_ok "database disk rule: enforce (databases count toward each account's disk limit; writing pauses while an account is over)${over:+; accounts over now: $over}";;
+    report) ck_ok "database disk rule: report (databases are measured, nothing is paused)${over:+; accounts over their limit: $over}; to enforce: install.sh --yes --db-disk-rule enforce --only daemon";;
+    *) ck_ok "database disk rule: off (databases do not count toward disk limits; install.sh --yes --db-disk-rule report|enforce --only daemon)";;
+  esac
   if [ "$ours" -eq 1 ] && [ -e /usr/lib/systemd/system/oxpanel-update-check.timer ]; then
     if unit_enabled oxpanel-update-check.timer; then ck_ok "daily update check: on (oxpanel-update-check.timer; oxpanel-ctl update status)"
     else ck_ok "daily update check: off (install.sh --update-check switches it on)"; fi
@@ -2747,6 +2797,10 @@ update_check_notes() {
   if [ -n "$have" ]; then
     if [ "$(php_branch_of "$have")" = 8.0 ]; then note "PHP: $have, AlmaLinux's old default (WordPress calls it outdated); the update keeps it. Move every site to PHP $PHP_BRANCH: $PHP_SWITCH_CMD"
     else note "PHP: $have"; fi
+  fi
+  if [ -n "$cur" ] && version_lt "${cur%%-*}" 0.5.8 && [ "$(db_disk_rule)" = report ]; then
+    note "Databases: from engine 0.5.8 on, live databases can count toward an account's disk limit. This server stays at"
+    note "  the rule report after the update: measured and shown, nothing paused. The update lists the accounts that would be over."
   fi
   if [ -n "$cur" ] && version_lt "${cur%%-*}" 0.5.6 && [ "$(sftp_rule)" != off ]; then
     note "SFTP: from engine 0.5.6 on, hosting accounts sign in over SFTP only from addresses listed for them (rule: $(sftp_rule));"
@@ -3596,6 +3650,25 @@ finish_notices() {
     say "  Or relax the rule for the whole server:"
     say "      sudo /usr/share/oxpanel/install.sh --sftp-address-rule optional   (only accounts with a list are limited)"
     say "      sudo /usr/share/oxpanel/install.sh --sftp-address-rule off        (no address checks)"
+  fi
+  if [ -n "$LAST_RUN_VERSION" ] && version_lt "${LAST_RUN_VERSION%%-*}" 0.5.8 && [ "$(db_disk_rule)" = report ]; then
+    local acct total limit files dbs n=0
+    say ""
+    say "Databases and disk limits (new in engine 0.5.8): rule report on this server"
+    say "  Live databases can now count toward an account's disk limit, together with its files and mail."
+    say "  This server was updated, so nothing changed for your customers: their databases are measured, never paused."
+    while read -r acct total limit files dbs; do
+      [ -n "$acct" ] || continue
+      if [ "$n" -eq 0 ]; then say "  These accounts would be over their limit (files and mail + databases):"; fi
+      say "      $acct: $total MB of $limit MB ($files MB files and mail, $dbs MB databases)"
+      n=$((n + 1))
+    done <<<"$(db_disk_over_accounts)"
+    if [ "$n" -eq 0 ]; then say "  No account would be over its limit."
+    else say "  Raise their limits or ask them to free space first: once enforced, writing to an account's databases"
+         say "  is paused while it is over (reading and deleting keep working) and comes back by itself."; fi
+    say "  To enforce the limit (checked every 5 minutes):"
+    say "      sudo /usr/share/oxpanel/install.sh --yes --db-disk-rule enforce --only daemon"
+    say "  (it only rewrites the engine's configuration and restarts the engine: no packages, no repository)"
   fi
   if flag_is php-old; then
     say ""

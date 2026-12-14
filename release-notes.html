@@ -45,7 +45,7 @@ footer { color: var(--muted); font-size: 0.875rem; margin-top: 3rem; }
 <h1 id="oxpanel-engine-release-notes">OxPanel engine: release notes</h1>
 <p>OxPanel is a hosting control panel for AlmaLinux 9. It has two parts, each with its own version number:</p>
 <ul>
-<li>the <strong>engine</strong> (this repository, open source): the service that does the work on the server: websites, PHP, applications, HTTPS certificates, email, DNS, databases, backups, disk limits;</li>
+<li>the <strong>engine</strong> (this repository; proprietary from 0.5.8 on, published under the Apache License 2.0 up to 0.5.7): the service that does the work on the server: websites, PHP, applications, HTTPS certificates, email, DNS, databases, backups, disk limits;</li>
 <li>the <strong>panel</strong>: the web pages that administrators, resellers and customers sign in to. It is a separate product with its own release notes and is not described here.</li>
 </ul>
 <p>This page lists every engine release, newest first, in plain words. For the full technical detail of a version, see the upgrade notes in the handbook, §12 and the feature list.</p>
@@ -61,6 +61,7 @@ sudo oxpanel-update             # the update</code></pre>
 <p>The signed package repository, <code>repo.oxpanel.io</code>, has carried engine releases since <strong>0.5.2</strong> (published on 2026-12-08). Versions 0.5.2 to 0.5.7 are available there, on both the <code>stable</code> and the <code>testing</code> channel. Earlier versions were tagged in this repository but never published as downloadable packages; 0.5.1 in particular was replaced by 0.5.2 before it was published.</p>
 <div class="table"><table>
 <tr><th>Engine</th><th>Released</th><th>In short</th><th>Published in the repository</th></tr>
+<tr><td><a href="#0.5.8">0.5.8</a></td><td>2026-12-15</td><td>Database limits per hosting account: how many, and databases count toward the disk limit</td><td>No (not yet)</td></tr>
 <tr><td><a href="#0.5.7">0.5.7</a></td><td>2026-12-14</td><td>Release notes on the package site, no false error when webmail starts</td><td>Yes</td></tr>
 <tr><td><a href="#0.5.6">0.5.6</a></td><td>2026-12-13</td><td>PHP 8.3, SFTP only from allowed addresses, update notice and updates from the panel</td><td>Yes</td></tr>
 <tr><td><a href="#0.5.5">0.5.5</a></td><td>2026-12-13</td><td>AlmaLinux 9.9 file manager fix, safer local mail, swap file, rpcbind off</td><td>Yes</td></tr>
@@ -90,6 +91,25 @@ sudo oxpanel-update             # the update</code></pre>
 </table></div>
 <p><code>oxpanel-update --panel-rpm</code> checks this before it changes anything and refuses a combination that does not fit. The newest of both is recommended.</p>
 <hr>
+<h2 id="0.5.8">0.5.8 — 2026-12-15 <a class="anchor" href="#0.5.8" aria-label="Link to this section">#</a></h2>
+<p>Database limits per hosting account. <strong>Read &quot;After updating&quot; before updating a server with customers.</strong></p>
+<h3 id="0.5.8-new">New <a class="anchor" href="#0.5.8-new" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>How many databases, per plan.</strong> A plan can now say how many databases an account may have (0 = none). Accounts whose plan does not say keep the server&#x27;s default (20). Lowering the number deletes nothing; the account just cannot create more until it is under it again.</li>
+<li><strong>Databases count toward the disk limit.</strong> An account&#x27;s disk limit is now one total for its files, mail and databases. As its databases grow, the room left for files and mail shrinks by the same amount. When files, mail and databases together are more than the limit, writing to the account&#x27;s databases is paused: its sites stay online and can still read, and the customer can still delete (rows, tables, whole databases) to make room; adding or changing data is refused by the database server. When the account is back under its limit, writing comes back by itself. The engine checks every 5 minutes and right after changes such as creating or deleting a database, so a database can pass the limit for a few minutes before writing is paused. The deleted-database bin keeps its own limit, as before, and is not part of the total.</li>
+<li><strong>The numbers for the panel.</strong> How much space files and mail, databases and the deleted-database bin use, the limit, and whether writing is paused — for one account or for all.</li>
+<li><strong>A server-wide rule</strong> for the above: <code>enforce</code>, <code>report</code> (measured and shown, nothing paused) or <code>off</code>, set with <code>install.sh --db-disk-rule</code>.</li>
+</ul>
+<h3 id="0.5.8-changed">Changed <a class="anchor" href="#0.5.8-changed" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Licence.</strong> From this version on, the engine is proprietary software of OxServers LTD (see <code>LICENSE</code>). Versions up to and including 0.5.7 stay available under the Apache License 2.0. The open-source components it is built with keep their own licences (<code>THIRD-PARTY-NOTICES.txt</code>, also installed with the package). Nothing changes in how servers install or update.</li>
+</ul>
+<h3 id="0.5.8-after-updating">After updating <a class="anchor" href="#0.5.8-after-updating" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>An updated server starts at the rule <code>report</code>: nothing changes for your customers.</strong> Databases are measured and accounts over their limit are shown, but nothing is paused and no limit is lowered. The update ends by listing the accounts that would be over their limit. Raise their limits or ask them to free space, then switch the server to the new behaviour: <code>sudo /usr/share/oxpanel/install.sh --yes --db-disk-rule enforce --only daemon</code> (it changes only the engine&#x27;s configuration and restarts the engine; it installs nothing and does not contact the repository).</li>
+<li>New servers start at <code>enforce</code>.</li>
+<li>Update with <code>sudo oxpanel-update</code>, or with &quot;Update now&quot; in the panel.</li>
+</ul>
 <h2 id="0.5.7">0.5.7 — 2026-12-14 <a class="anchor" href="#0.5.7" aria-label="Link to this section">#</a></h2>
 <p>A small release: the update notice links to release notes that live with the packages, and webmail no longer logs an error at every start.</p>
 <h3 id="0.5.7-improved">Improved <a class="anchor" href="#0.5.7-improved" aria-label="Link to this section">#</a></h3>
