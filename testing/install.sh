@@ -23,7 +23,7 @@
 # from 0.5.8 on (LICENSE; versions up to 0.5.7 were Apache-2.0).
 set -euo pipefail
 
-INSTALLER_VERSION="0.5.8"
+INSTALLER_VERSION="0.5.9"
 
 # ---------------------------------------------------------------------------
 # The OxPanel repository (static files: docs/RELEASING.md). Packages come from
@@ -87,6 +87,7 @@ MAIL_FILTER_FILE=/etc/fail2ban/filter.d/oxpanel-webmail.conf
 RSPAMD_REPO_FILE=/etc/yum.repos.d/rspamd.repo
 ROUNDCUBE_NGINX_FILE=/etc/nginx/default.d/roundcubemail.conf
 OPT_DB_BROWSER="" OPT_DB_BROWSER_HOSTNAME=""
+OPT_OFFSITE=""
 DBB_KEYS='^OXPANEL_DB_BROWSER(_NAME)?='
 PMA_NGINX_FILE=/etc/nginx/default.d/phpMyAdmin.conf
 ENGINE_RPM=""
@@ -158,7 +159,7 @@ General
                         what the update would change
   --only STAGE[,STAGE]  run only these stages (after preflight), in the usual order; stages:
                         swap nodejs php-stream engine selinux nginx mariadb php panel daemon
-                        dns mail db-browser
+                        dns mail db-browser offsite
                         panelweb firewall rpcbind fail2ban quota verify
   --force               continue past a conflicting web server or port 80 owner
   --uninstall           remove the engine packages and OxPanel's own
@@ -305,6 +306,11 @@ Database browser (optional; phpMyAdmin for the customers' databases)
                         its host name (default: db.<this host's FQDN>); it must
                         resolve to this host for its certificate
 
+Off-server backups (optional; copies of every backup in your Backblaze B2 bucket)
+  --offsite             install rclone (from EPEL: --enable-epel), the tool the engine
+                        copies backups with. Nothing is copied until you set up the
+                        bucket on this server: sudo oxpanel-ctl offsite set
+
 Panel (optional; the panel is a separate product)
   --panel-rpm FILE      install (or upgrade) the panel RPM (with --update: after
                         the engine; its engine requirement is checked first), make sure the
@@ -405,6 +411,7 @@ parse_args() {
       --mail-resolver) OPT_MAIL_RESOLVER=yes;;
       --no-mail-resolver) OPT_MAIL_RESOLVER=no;;
       --db-browser) OPT_DB_BROWSER=yes;;
+      --offsite) OPT_OFFSITE=yes;;
       --no-db-browser) OPT_DB_BROWSER=no;;
       --db-browser-hostname) [ $# -ge 2 ] || die "--db-browser-hostname needs a name"; OPT_DB_BROWSER_HOSTNAME="$2"; shift;;
       --panel-scopes) [ $# -ge 2 ] || die "--panel-scopes needs a value"; OPT_PANEL_SCOPES="$2"; shift;;
@@ -479,6 +486,7 @@ load_answers() {
       swap) [ -n "$OPT_SWAP" ] || OPT_SWAP="$(yesno_value "$key" "$val")";;
       swap_size) [ -n "$OPT_SWAP_SIZE" ] || { swap_size_mb "$val" >/dev/null || die "$OPT_ANSWERS:$n: swap_size: '$val' is not a size from 256M to 64G (e.g. 2G or 1536M)"; OPT_SWAP_SIZE="$val"; };;
       db_browser) [ -n "$OPT_DB_BROWSER" ] || OPT_DB_BROWSER="$(yesno_value "$key" "$val")";;
+      offsite) [ -n "$OPT_OFFSITE" ] || OPT_OFFSITE="$(yesno_value "$key" "$val")";;
       db_browser_hostname) [ -n "$OPT_DB_BROWSER_HOSTNAME" ] || OPT_DB_BROWSER_HOSTNAME="$val";;
       allow_unsigned) [ -n "$OPT_ALLOW_UNSIGNED" ] || OPT_ALLOW_UNSIGNED="$(yesno_value "$key" "$val")";;
       *) die "$OPT_ANSWERS:$n: unknown key '$key'";;
@@ -547,7 +555,7 @@ session_addr() {
 
 # ------------------------------------------------------------------ stage runner
 STAGES_RUN=0
-ALL_STAGES="swap nodejs php-stream engine selinux nginx mariadb php panel daemon dns mail db-browser panelweb firewall rpcbind fail2ban quota verify"
+ALL_STAGES="swap nodejs php-stream engine selinux nginx mariadb php panel daemon dns mail db-browser offsite panelweb firewall rpcbind fail2ban quota verify"
 valid_only() { # every name in the comma-separated list is a stage
   local s
   [ -n "$1" ] || return 1
@@ -1918,6 +1926,31 @@ stage_mail() {
   note "email is on: $(mail_units | tr ' ' ',') running; mail host name $OPT_MAIL_HOSTNAME"
 }
 
+# ------------------------------------------------------------------ stage: offsite
+# Off-server backups (engine 0.5.9): only the tool. The bucket and its key are
+# entered by the owner with `oxpanel-ctl offsite set` (never here, never in an
+# answers file); the engine copies nothing before that.
+stage_offsite() {
+  if [ "$OPT_OFFSITE" != yes ]; then
+    if installed rclone; then
+      note "rclone is installed: off-server backups can be set up with: sudo oxpanel-ctl offsite set"
+    else
+      note "not requested (--offsite): off-server backups need rclone from EPEL (sudo /usr/share/oxpanel/install.sh --yes --offsite --enable-epel --only offsite)"
+    fi
+    return 0
+  fi
+  if ! installed rclone; then
+    if ! installed epel-release; then
+      [ "$OPT_EPEL" = yes ] || die "off-server backups need rclone, which is in EPEL, and EPEL is not enabled; run again with --enable-epel"
+      run dnf -y install epel-release || return 1
+      changed "EPEL enabled (epel-release installed); it stays enabled so rclone gets its updates"
+    fi
+    run dnf -y install rclone || return 1
+    changed "installed rclone (off-server backups)"
+  fi
+  note "off-server backups: rclone $(rpm -q --qf '%{VERSION}' rclone 2>/dev/null || echo '?'); set up the bucket with: sudo oxpanel-ctl offsite set (then: sudo oxpanel-ctl offsite test)"
+}
+
 # ------------------------------------------------------------------ stage: db-browser
 PMA_NGINX_NOTE="# OxPanel: phpMyAdmin is served by OxPanel's database browser under its own host name (its own PHP-FPM), never in the default server."
 
@@ -3144,6 +3177,7 @@ doctor() {
   if [ "$OPT_FAIL2BAN" = yes ] && ! installed fail2ban-server; then epel_for="fail2ban"; fi
   if [ "$OPT_MAIL" = yes ]; then epel_for="${epel_for:+$epel_for, }email"; fi
   if [ "$OPT_DB_BROWSER" = yes ] && ! installed phpMyAdmin; then epel_for="${epel_for:+$epel_for, }the database browser"; fi
+  if [ "$OPT_OFFSITE" = yes ] && ! installed rclone; then epel_for="${epel_for:+$epel_for, }off-server backups"; fi
   if [ -n "$epel_for" ] && ! installed epel-release; then
     ck_url bad "EPEL (for $epel_for)" "${OXPANEL_CHECK_EPEL_URL:-https://mirrors.fedoraproject.org/metalink?repo=epel-9&arch=x86_64}" "The install would stop when it installs those packages."
   fi
@@ -3435,7 +3469,7 @@ enabled afterwards (fail2ban needs its updates). Disable it later with: dnf conf
   remember_choice swap "$(swap_choice)"
   remember_choice keep_rpcbind "$(keep_rpcbind_choice)"
   remember_choice update_check "$(update_check_choice)"
-  say "decisions: fail2ban=${OPT_FAIL2BAN:-no} epel=${OPT_EPEL:-no} quota=${OPT_QUOTA:-no} reboot=${OPT_REBOOT:-no} mariadb=$OPT_MARIADB php=$OPT_PHP php_network=$(php_network_choice) swap=$(swap_choice) keep_rpcbind=$(keep_rpcbind_choice) nodejs=$OPT_NODEJS dns=$(dns_wanted && echo yes || echo no) mail=$(mail_wanted && echo yes || echo no) db_browser=$(dbb_wanted && echo yes || echo no)$([ "$INTERACTIVE" -eq 1 ] && echo ' (interactive)' || echo ' (unattended)')"
+  say "decisions: fail2ban=${OPT_FAIL2BAN:-no} epel=${OPT_EPEL:-no} quota=${OPT_QUOTA:-no} reboot=${OPT_REBOOT:-no} mariadb=$OPT_MARIADB php=$OPT_PHP php_network=$(php_network_choice) swap=$(swap_choice) keep_rpcbind=$(keep_rpcbind_choice) nodejs=$OPT_NODEJS dns=$(dns_wanted && echo yes || echo no) mail=$(mail_wanted && echo yes || echo no) db_browser=$(dbb_wanted && echo yes || echo no) offsite=${OPT_OFFSITE:-no}$([ "$INTERACTIVE" -eq 1 ] && echo ' (interactive)' || echo ' (unattended)')"
 
   if ! installed php-fpm && [ ! -e "$STATE_DIR/php-fpm-installed-by-installer" ]; then : >"$STATE_DIR/php-fpm-installed-by-installer"; fi
   # The panel's name as the setup tool kept it before anything here changed
@@ -3456,6 +3490,7 @@ enabled afterwards (fail2ban needs its updates). Disable it later with: dnf conf
   stage dns      "DNS hosting (optional): BIND as oxpanel-dns"    stage_dns
   stage mail     "email (optional): Postfix, Dovecot, Rspamd, Roundcube" stage_mail
   stage db-browser "database browser (optional): phpMyAdmin with single sign-on" stage_db_browser
+  stage offsite  "off-server backups (optional): rclone from EPEL" stage_offsite
   stage panelweb "panel: HTTPS, service, first administrator (optional)" stage_panelweb
   stage firewall "firewalld: ports 80 and 443 (53 with DNS, mail ports with email, the panel's port)" stage_firewall
   stage rpcbind  "rpcbind off (only NFS needs it)"               stage_rpcbind
