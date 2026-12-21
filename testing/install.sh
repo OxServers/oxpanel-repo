@@ -23,7 +23,7 @@
 # from 0.5.8 on (LICENSE; versions up to 0.5.7 were Apache-2.0).
 set -euo pipefail
 
-INSTALLER_VERSION="0.5.9"
+INSTALLER_VERSION="0.5.10"
 
 # ---------------------------------------------------------------------------
 # The OxPanel repository (static files: docs/RELEASING.md). Packages come from
@@ -74,7 +74,7 @@ OPT_UPDATE=0 OPT_TO="" OPT_CHANNEL="" OPT_FORCE_ROLLBACK=0
 OPT_MARIADB_CLI="" OPT_PHP_CLI="" OPT_NODEJS_CLI=""
 OPT_PHP_NETWORK=""
 OPT_SWAP="" OPT_SWAP_SIZE="" OPT_KEEP_RPCBIND=""
-OPT_PHP_VERSION="" OPT_UPDATE_CHECK="" OPT_WRITE_UPDATE_STATUS=0 OPT_SFTP_ADDRESS_RULE="" OPT_DB_DISK_RULE=""
+OPT_PHP_VERSION="" OPT_UPDATE_CHECK="" OPT_WRITE_UPDATE_STATUS=0 OPT_SFTP_ADDRESS_RULE="" OPT_DB_DISK_RULE="" OPT_BACKUP_SCHEDULE_DEFAULT=""
 ENGINE_FROM_REPO=0 ENGINE_REPO_CURRENT=0
 CHOICES_FILE=/var/lib/oxpanel-installer/choices
 PANEL_NAME_BEFORE=""
@@ -234,6 +234,12 @@ Updates (from the repository; what oxpanel-update runs)
                         shown, nothing paused; off: not checked. Default: enforce on
                         a new install, report on a server updated from an engine
                         before 0.5.8. Kept for later runs
+  --backup-schedule-default S
+                        off, daily or weekly: when the backups of hosting accounts
+                        without a schedule of their own run (OXPANEL_BACKUP_SCHEDULE_DEFAULT).
+                        Default: daily on a new install; an update keeps what the
+                        server has (off, unless it was set). With --only daemon it
+                        switches an installed server. Kept for later runs
   --keep-rpcbind        leave rpcbind (the RPC port mapper, port 111) as it is. By
                         default it is stopped, disabled and masked, because only NFS
                         needs it; a server that uses NFS (mounted, in /etc/fstab, or
@@ -364,6 +370,8 @@ parse_args() {
                            case "$OPT_SFTP_ADDRESS_RULE" in required|optional|off) ;; *) die "--sftp-address-rule: '$OPT_SFTP_ADDRESS_RULE' is not required, optional or off";; esac;;
       --db-disk-rule) [ $# -ge 2 ] || die "--db-disk-rule needs enforce, report or off"; OPT_DB_DISK_RULE="$2"; shift
                       case "$OPT_DB_DISK_RULE" in enforce|report|off) ;; *) die "--db-disk-rule: '$OPT_DB_DISK_RULE' is not enforce, report or off";; esac;;
+      --backup-schedule-default) [ $# -ge 2 ] || die "--backup-schedule-default needs off, daily or weekly"; OPT_BACKUP_SCHEDULE_DEFAULT="$2"; shift
+                      case "$OPT_BACKUP_SCHEDULE_DEFAULT" in off|daily|weekly) ;; *) die "--backup-schedule-default: '$OPT_BACKUP_SCHEDULE_DEFAULT' is not off, daily or weekly";; esac;;
       --mask-php-fpm) OPT_MASK_PHPFPM=yes;;
       --no-mariadb) OPT_MARIADB=no; OPT_MARIADB_CLI=1;;
       --harden-existing-mariadb) OPT_HARDEN_EXISTING=yes;;
@@ -483,6 +491,7 @@ load_answers() {
       php_version) [ -n "$OPT_PHP_VERSION" ] || { [ "$val" = 8.3 ] || die "$OPT_ANSWERS:$n: php_version: '$val' is not offered (8.3)"; OPT_PHP_VERSION="$val"; };;
       sftp_address_rule) [ -n "$OPT_SFTP_ADDRESS_RULE" ] || { case "$val" in required|optional|off) OPT_SFTP_ADDRESS_RULE="$val";; *) die "$OPT_ANSWERS:$n: sftp_address_rule: '$val' is not required, optional or off";; esac; };;
       db_disk_rule) [ -n "$OPT_DB_DISK_RULE" ] || { case "$val" in enforce|report|off) OPT_DB_DISK_RULE="$val";; *) die "$OPT_ANSWERS:$n: db_disk_rule: '$val' is not enforce, report or off";; esac; };;
+      backup_schedule_default) [ -n "$OPT_BACKUP_SCHEDULE_DEFAULT" ] || { case "$val" in off|daily|weekly) OPT_BACKUP_SCHEDULE_DEFAULT="$val";; *) die "$OPT_ANSWERS:$n: backup_schedule_default: '$val' is not off, daily or weekly";; esac; };;
       swap) [ -n "$OPT_SWAP" ] || OPT_SWAP="$(yesno_value "$key" "$val")";;
       swap_size) [ -n "$OPT_SWAP_SIZE" ] || { swap_size_mb "$val" >/dev/null || die "$OPT_ANSWERS:$n: swap_size: '$val' is not a size from 256M to 64G (e.g. 2G or 1536M)"; OPT_SWAP_SIZE="$val"; };;
       db_browser) [ -n "$OPT_DB_BROWSER" ] || OPT_DB_BROWSER="$(yesno_value "$key" "$val")";;
@@ -1323,6 +1332,33 @@ env_block_content() {
   public_env_lines
   sftp_rule_lines
   db_disk_rule_lines
+  backup_schedule_lines
+}
+
+# The default backup schedule (OXPANEL_BACKUP_SCHEDULE_DEFAULT, engine
+# 0.5.10): the one given (--backup-schedule-default), else what the block
+# says; absent from the block: daily on a new server, nothing (the engine's
+# own default, off, or the administrator's line) on one that ran an older
+# installer, already has hosting accounts or sets it outside the block — an
+# update never starts filling a production disk by itself.
+backup_schedule_lines() {
+  if [ -n "$OPT_BACKUP_SCHEDULE_DEFAULT" ]; then echo "OXPANEL_BACKUP_SCHEDULE_DEFAULT=$OPT_BACKUP_SCHEDULE_DEFAULT"
+  elif env_block_current | grep -Eq '^OXPANEL_BACKUP_SCHEDULE_DEFAULT='; then env_block_current | grep -E '^OXPANEL_BACKUP_SCHEDULE_DEFAULT=' | tail -1
+  elif [ -n "$LAST_RUN_VERSION" ] || [ "$(count_files /var/lib/oxpanel/tenants)" -gt 0 ] || backup_schedule_outside_block; then :
+  else echo "OXPANEL_BACKUP_SCHEDULE_DEFAULT=daily"; fi
+}
+# daemon.env sets it by hand, outside the installer's block.
+backup_schedule_outside_block() {
+  [ -r "$ENV_FILE" ] || return 1
+  awk -v b="$ENV_BEGIN" -v e="$ENV_END" '$0==b{f=1;next} $0==e{f=0;next} !f' "$ENV_FILE" | grep -Eq '^[[:space:]]*OXPANEL_BACKUP_SCHEDULE_DEFAULT='
+}
+# The default in force, or the one this run will write.
+backup_schedule_default() {
+  local r
+  r="$(sed -n 's/^[[:space:]]*OXPANEL_BACKUP_SCHEDULE_DEFAULT=//p' "$ENV_FILE" 2>/dev/null | tail -1 | tr -d '"'"'"' ')"
+  [ -n "$OPT_BACKUP_SCHEDULE_DEFAULT" ] && r="$OPT_BACKUP_SCHEDULE_DEFAULT"
+  [ -n "$r" ] || r="$(backup_schedule_lines | sed -n 's/^OXPANEL_BACKUP_SCHEDULE_DEFAULT=//p')"
+  printf '%s' "${r:-off}"
 }
 
 # The database disk rule (OXPANEL_DB_DISK_RULE, engine 0.5.8): the one given
@@ -2815,6 +2851,10 @@ ck_php_ssh_updates() {
     enforce) ck_ok "database disk rule: enforce (databases count toward each account's disk limit; writing pauses while an account is over)${over:+; accounts over now: $over}";;
     report) ck_ok "database disk rule: report (databases are measured, nothing is paused)${over:+; accounts over their limit: $over}; to enforce: install.sh --yes --db-disk-rule enforce --only daemon";;
     *) ck_ok "database disk rule: off (databases do not count toward disk limits; install.sh --yes --db-disk-rule report|enforce --only daemon)";;
+  esac
+  case "$(backup_schedule_default)" in
+    off) ck_ok "default backup schedule: off (accounts without a schedule of their own are not backed up by the engine; install.sh --yes --backup-schedule-default daily --only daemon)";;
+    *) ck_ok "default backup schedule: $(backup_schedule_default) (accounts without a schedule of their own)";;
   esac
   if [ "$ours" -eq 1 ] && [ -e /usr/lib/systemd/system/oxpanel-update-check.timer ]; then
     if unit_enabled oxpanel-update-check.timer; then ck_ok "daily update check: on (oxpanel-update-check.timer; oxpanel-ctl update status)"

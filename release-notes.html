@@ -61,6 +61,7 @@ sudo oxpanel-update             # the update</code></pre>
 <p>The signed package repository, <code>repo.oxpanel.io</code>, has carried engine releases since <strong>0.5.2</strong> (published on 2026-12-08). Versions 0.5.2 to 0.5.8 are available there, on both the <code>stable</code> and the <code>testing</code> channel. Earlier versions were tagged in this repository but never published as downloadable packages; 0.5.1 in particular was replaced by 0.5.2 before it was published.</p>
 <div class="table"><table>
 <tr><th>Engine</th><th>Released</th><th>In short</th><th>Published in the repository</th></tr>
+<tr><td><a href="#0.5.10">0.5.10</a></td><td>2026-12-20</td><td>Off-server backup settings in the panel, the real reason when the bucket refuses the key, daily backups on new servers</td><td>No (not yet)</td></tr>
 <tr><td><a href="#0.5.9">0.5.9</a></td><td>2026-12-19</td><td>Off-server backups: every backup copied to your Backblaze B2 bucket</td><td>No (not yet)</td></tr>
 <tr><td><a href="#0.5.8">0.5.8</a></td><td>2026-12-15</td><td>Database limits per hosting account: how many, and databases count toward the disk limit</td><td>Yes</td></tr>
 <tr><td><a href="#0.5.7">0.5.7</a></td><td>2026-12-14</td><td>Release notes on the package site, no false error when webmail starts</td><td>Yes</td></tr>
@@ -92,6 +93,26 @@ sudo oxpanel-update             # the update</code></pre>
 </table></div>
 <p><code>oxpanel-update --panel-rpm</code> checks this before it changes anything and refuses a combination that does not fit. The newest of both is recommended.</p>
 <hr>
+<h2 id="0.5.10">0.5.10 — 2026-12-20 <a class="anchor" href="#0.5.10" aria-label="Link to this section">#</a></h2>
+<p>Off-server backups set up from the panel, clearer reasons, and daily backups on new servers. Nothing changes on an updated server by itself.</p>
+<h3 id="0.5.10-new">New <a class="anchor" href="#0.5.10-new" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Off-server backup settings in the panel.</strong> The bucket, its address, the key and the server&#x27;s folder can now be entered in the panel (with panel 0.12.0) as well as on the server. The key and the passphrase can be typed in, never read back: the panel only ever shows &quot;a key is set, ending …0002&quot;. Only administrators can do it, and the engine notes every save in its log with the names of what changed, never the values. A folder that already holds copies keeps its encryption and passphrase, as on the server. Removing the settings, reading another server&#x27;s folder and the server&#x27;s records archive stay on the command line.</li>
+<li><strong>The real reason when the bucket refuses the key.</strong> A wrong key, or Backblaze&#x27;s master key (which cannot be used), now says &quot;the bucket refused the key&quot; instead of &quot;the upload failed&quot;.</li>
+<li><strong>Daily backups on new servers.</strong> A new installation backs up every hosting account daily unless the account has its own schedule. An updated server keeps what it had.</li>
+<li><strong>The panel looks for engine updates when an administrator signs in</strong>, at most once an hour, besides the daily check.</li>
+</ul>
+<h3 id="0.5.10-fixed">Fixed <a class="anchor" href="#0.5.10-fixed" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>Changing the server&#x27;s default backup schedule (for example from off to daily) started a backup of every account following it at once. Each account now starts with its next slot in the night window.</li>
+<li>The panel&#x27;s &quot;Last update&quot; line could name an older update after the engine had been updated another way (for example with <code>oxpanel-update --panel-rpm</code>). It now shows only an update that describes the engine installed now.</li>
+</ul>
+<h3 id="0.5.10-after-updating">After updating <a class="anchor" href="#0.5.10-after-updating" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Backups stay as they were.</strong> To back up every account daily by default on an updated server, run once: <code>sudo /usr/share/oxpanel/install.sh --yes --backup-schedule-default daily --only daemon</code> (it only rewrites the engine&#x27;s settings and restarts the engine for a moment). Accounts with a schedule of their own keep it. The first backups then run in the coming night, spread over the backup window, not all at once.</li>
+<li>Off-server backup settings made with <code>oxpanel-ctl offsite set</code> stay as they are and keep working.</li>
+<li>Update with <code>sudo oxpanel-update</code>, or with &quot;Update now&quot; in the panel.</li>
+</ul>
 <h2 id="0.5.9">0.5.9 — 2026-12-19 <a class="anchor" href="#0.5.9" aria-label="Link to this section">#</a></h2>
 <p>Off-server backups. Nothing changes on a server until you set them up.</p>
 <h3 id="0.5.9-new">New <a class="anchor" href="#0.5.9-new" aria-label="Link to this section">#</a></h3>
